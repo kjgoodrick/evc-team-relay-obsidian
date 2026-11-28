@@ -13,7 +13,7 @@ jest.mock("obsidian", () => {
 	const enhance = (el: HTMLElement) => Object.assign(el, {
 		empty() { el.replaceChildren(); },
 		addClass(...names: string[]) { el.classList.add(...names); },
-		createEl(tag: string, options: { text?: string; cls?: string }) { const child = document.createElement(tag); child.textContent = options.text ?? ""; el.append(child); return child; },
+		createEl(tag: string, options?: { text?: string; cls?: string }) { const child = enhance(document.createElement(tag)); child.textContent = options?.text ?? ""; el.append(child); return child; },
 	});
 	class Modal { contentEl = enhance(document.createElement("div")); }
 	class Setting {
@@ -56,6 +56,18 @@ test.each(["Use server layout", "Keep my local layout"])("the conflict dialog ro
 	button.click(); await flush();
 	expect(resolve).toHaveBeenCalledWith(conflict.id, label === "Use server layout" ? "server" : "local", remote);
 	expect(modal.contentEl.textContent).toContain("No file conflicts need a decision"); close();
+});
+
+test("an unchanged inventory poll leaves the active conflict button intact", () => {
+	const { modal, doc, remote, close } = fixture();
+	try {
+		const inventory = doc.getMap("managed_base_v1");
+		const snapshot = { records: remote, owner: true };
+		inventory.set("snapshot", snapshot);
+		const button = modal.contentEl.querySelector("button");
+		inventory.set("snapshot", { ...snapshot });
+		expect(modal.contentEl.querySelector("button")).toBe(button);
+	} finally { close(); }
 });
 
 test("a failed decision stays visible and buttons cannot start a second concurrent recovery", async () => {

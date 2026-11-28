@@ -1,6 +1,6 @@
 import { App, Modal, Notice, Setting } from "obsidian";
 import type { VaultShare } from "../VaultShare";
-import { CONFLICTS, select, type StructuralConflict } from "../client/managedRecovery";
+import { CONFLICTS, same, select, type StructuralConflict } from "../client/managedRecovery";
 import { RECOVERY_FOLDER } from "../conflictCopyPath";
 import type { ManagedRestoreReview, ManagedRestoreInspection } from "../client/ManagedIndexTransport";
 import { compareRestoreInventory, type RestoreInventoryStatus } from "../client/managedRestoreInspection";
@@ -13,14 +13,20 @@ export class ManagedConflictsModal extends Modal {
 	private savedPath = "";
 	private opened = false;
 	private inspecting = false;
+	private resolving?: string;
 	private inspection?: ManagedRestoreInspection;
 	private inspectionRequest = 0;
 	private page = 0;
 	private detachAuth?: () => void;
 	private readonly changed = () => { this.inspectionRequest++; this.inspection = undefined; this.page = 0; if (!this.busy) this.render(); };
+	private readonly snapshotChanged = (event: import("yjs").YMapEvent<unknown>) => {
+		const change = event.changes.keys.get("snapshot");
+		if (event.changes.keys.has("restoreReview") ||
+			change && !same(change.oldValue, this.share.crdtDoc.getMap("managed_base_v1").get("snapshot"))) this.changed();
+	};
 	constructor(app: App, private share: VaultShare) { super(app); }
-	onOpen(): void { this.opened = true; this.contentEl.addClass("evc-managed-conflicts"); this.share.crdtDoc.getMap(CONFLICTS).observe(this.changed); this.share.crdtDoc.getMap("managed_base_v1").observe(this.changed); this.share.crdtDoc.getMap("filemeta_v0").observe(this.changed); this.detachAuth = this.share.authSession?.on(this.changed); this.render(); }
-	onClose(): void { this.opened = false; this.inspectionRequest++; this.inspection = undefined; this.detachAuth?.(); this.detachAuth = undefined; this.share.crdtDoc.getMap(CONFLICTS).unobserve(this.changed); this.share.crdtDoc.getMap("managed_base_v1").unobserve(this.changed); this.share.crdtDoc.getMap("filemeta_v0").unobserve(this.changed); this.contentEl.empty(); }
+	onOpen(): void { this.opened = true; this.contentEl.addClass("evc-managed-conflicts"); this.share.crdtDoc.getMap(CONFLICTS).observe(this.changed); this.share.crdtDoc.getMap("managed_base_v1").observe(this.snapshotChanged); this.share.crdtDoc.getMap("filemeta_v0").observe(this.changed); this.detachAuth = this.share.authSession?.on(this.changed); this.render(); }
+	onClose(): void { this.opened = false; this.inspectionRequest++; this.inspection = undefined; this.detachAuth?.(); this.detachAuth = undefined; this.share.crdtDoc.getMap(CONFLICTS).unobserve(this.changed); this.share.crdtDoc.getMap("managed_base_v1").unobserve(this.snapshotChanged); this.share.crdtDoc.getMap("filemeta_v0").unobserve(this.changed); this.contentEl.empty(); }
 	private render(): void {
 		if (!this.opened) return;
 		try { this.inspection?.check?.(); }
@@ -50,11 +56,16 @@ export class ManagedConflictsModal extends Modal {
 		const conflicts = [...this.share.crdtDoc.getMap<StructuralConflict>(CONFLICTS).values()];
 		if (!conflicts.length) this.contentEl.createEl("p", { text: "No file conflicts need a decision." });
 		for (const conflict of conflicts) {
-			this.contentEl.createEl("h3", { text: Object.keys(conflict.local).join(", ") || conflict.paths.join(", ") });
+			const paths = Object.keys(conflict.local);
+			const heading = [...(paths.length ? paths : conflict.paths)].sort((a, b) => a.length - b.length)[0];
+			this.contentEl.createEl("h3", { text: heading ?? "Layout conflict" });
 			this.contentEl.createEl("p", { text: conflict.reason });
 			const reviewed = select(index?.snapshot.records ?? {}, conflict);
-			this.contentEl.createEl("p", { text: `This device: ${Object.keys(conflict.local).join(", ") || "Deleted locally"}` });
-			this.contentEl.createEl("p", { text: `Server (visible to you): ${Object.keys(reviewed).join(", ") || "Deleted or no longer accessible"}` });
+			const details = this.contentEl.createEl("details");
+			details.createEl("summary", { text: "Compare file and folder paths" });
+			details.createEl("p", { text: `This device: ${paths.join(", ") || "Deleted locally"}` });
+			details.createEl("p", { text: `Server (visible to you): ${Object.keys(reviewed).join(", ") || "Deleted or no longer accessible"}` });
+			if (this.resolving === conflict.id) this.contentEl.createEl("p", { text: "Saving and verifying the recovery copy…" });
 			new Setting(this.contentEl).setName("Use server layout")
 				.setDesc("Archive the affected local originals, then load the server layout. Local edits remain in the recovery folder and document history.")
 				.addButton(button => button.setButtonText("Use server layout").setDisabled(this.busy || !index).onClick(() => this.resolve(conflict.id, "server", reviewed)));
@@ -108,11 +119,13 @@ export class ManagedConflictsModal extends Modal {
 	}
 	private async resolve(id: string, choice: "server" | "local", reviewed: ReturnType<typeof select>): Promise<void> {
 		if (this.busy) return;
-		this.busy = true; this.error = ""; this.render();
+		this.busy = true; this.resolving = id; this.error = ""; this.render();
 		try {
-			const path = await this.share.resolveManagedConflict(id, choice, reviewed);
-			new Notice(`Conflict resolved. Recovery files: ${path}`, 12000);
-		} catch (error) { this.error = error instanceof Error ? error.message : String(error); }
-		finally { this.busy = false; this.render(); }
+			this.savedPath = await this.share.resolveManagedConflict(id, choice, reviewed);
+			new Notice(`Layout conflict resolved. Recovery files: ${this.savedPath}`, 12000);
+		} catch (error) {
+			this.error = error instanceof Error ? error.message : String(error);
+			new Notice(this.error, 12000);
+		} finally { this.busy = false; this.resolving = undefined; this.render(); }
 	}
 }

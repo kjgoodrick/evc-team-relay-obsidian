@@ -28,6 +28,8 @@
 import type * as Y from "yjs";
 
 export const DOC_ACTIVITY_MAP = "docactivity_v0";
+/** Managed inventory installs remote markers using a local Yjs transaction. */
+export const MANAGED_REMOTE_ACTIVITY = Symbol("managed remote document activity");
 
 /** Coalesce a burst of keystrokes into one marker write... */
 const PUBLISH_DEBOUNCE_MS = 1_000;
@@ -82,7 +84,7 @@ export class DocActivityChannel {
 	) {
 		this.map = crdt.getMap<string>(DOC_ACTIVITY_MAP);
 		this.observer = (event) => {
-			if (event.transaction.local) return;
+			if (event.transaction.local && !event.transaction.meta.has(MANAGED_REMOTE_ACTIVITY)) return;
 			event.changes.keys.forEach((change, guid) => {
 				if (change.action === "delete") return;
 				const fingerprint = this.map.get(guid);

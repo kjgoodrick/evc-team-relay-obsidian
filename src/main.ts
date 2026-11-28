@@ -1,6 +1,6 @@
-import { SharedPluginSync } from "./sharedPlugins/SharedPluginSync";
 "use strict";
 
+import { SharedPluginSync } from "./sharedPlugins/SharedPluginSync";
 import {
 	TFolder,
 	Notice,
@@ -656,8 +656,8 @@ export default class TeamRelayPlugin extends Plugin {
 		// Store app reference for reload function (avoid window.app per Obsidian guidelines)
 		const appRef = this.app as unknown as ObsidianApp;
 		appRef.reloadRelay = async () => {
-			await appRef.plugins.disablePlugin("team-relay");
-			await appRef.plugins.enablePlugin("team-relay");
+			await appRef.plugins.disablePlugin(this.manifest.id);
+			await appRef.plugins.enablePlugin(this.manifest.id);
 		};
 
 		this.addCommand({

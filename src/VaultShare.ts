@@ -782,7 +782,9 @@ export class VaultShare extends ProviderBacked {
 		const index = this._liveProvider.managedIndex;
 		if (!index) throw new Error("Reconnect the share to load its conflicts.");
 		let backupPath = "";
+		let localNotes: [string, ItemRecord][] = [];
 		await index.resolve(id, choice, reviewed, async (conflict, server) => {
+			if (choice === "local") localNotes = Object.entries(conflict.local).filter(([, record]) => record.type === ItemKind.Document);
 			const involved = { ...conflict, paths: [...new Set([...conflict.paths, ...Object.keys(select(server.records, conflict))])] };
 			const records = [...Object.values(conflict.base), ...Object.values(conflict.local), ...Object.values(select(server.records, conflict))];
 			const affectedFiles = () => this.vaultApi.getAllLoadedFiles().filter(file => this.containsPath(file.path)
@@ -844,6 +846,18 @@ export class VaultShare extends ProviderBacked {
 			};
 		});
 		await this.scanFileTree(this.folderIndex);
+		if (this.isTornDown || this._liveProvider.managedIndex !== index) return backupPath;
+		// A file can have a valid record and still have skipped its initial
+		// text transfer while the layout was disputed. A tree scan alone
+		// treats that existing Markdown file as a no-op.
+		for (const [path, record] of localNotes) {
+			if (!index.registered(path, record.id) || index.isBlocked(path, record.id) ||
+				this.folderIndex.guidFor(path) !== record.id || !this.hasFileSync(path)) continue;
+			const existing = this.trackedEntries.get(record.id);
+			if (!existing) this.docAt(path, false);
+			else if (isDocument(existing)) void this._reconcileNewDoc(existing).catch(error => this.warn("Could not resume the note transfer", error));
+		}
+		if (localNotes.length) this.pathSet.update();
 		return backupPath;
 	}
 

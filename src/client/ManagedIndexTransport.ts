@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import { platformFetch } from "../platformFetch";
-import type { ItemRecord } from "../ItemKinds";
+import { DOC_ACTIVITY_MAP, MANAGED_REMOTE_ACTIVITY } from "../docActivity";
+import { isFolderRecord, type ItemRecord } from "../ItemKinds";
 import { parseBaseState, type BaseContentState } from "../bases/BaseContentProtocol";
 import { restoreContext, restoreGeneration, restoreMetadata, type RestoreBinding } from "../collaboration/RestoreGeneration";
 import { CONFLICTS, diff, groups, makeConflict, overlay, rebase, same, scope, select, touches, type Records, type StructuralConflict } from "./managedRecovery";
@@ -201,7 +202,7 @@ export class ManagedIndexTransport {
 		const review: ManagedRestoreReview = { id: crypto.randomUUID(), createdAt: new Date().toISOString(),
 			...(hadSnapshot ? { before: base } : {}), observed: snapshot,
 			local: this.doc.getMap<ItemRecord>("filemeta_v0").toJSON() as Records,
-			activity: this.doc.getMap<string>("docactivity_v0").toJSON() as Record<string, string> };
+			activity: this.doc.getMap<string>(DOC_ACTIVITY_MAP).toJSON() as Record<string, string> };
 		this.doc.transact(() => this.doc.getMap(BASE).set("restoreReview", review), this);
 		this.connected = false; this.permissions = {}; this.owner = false; this.status(false); clearTimeout(this.timer);
 		throw new Error(restoreMessage);
@@ -297,7 +298,8 @@ export class ManagedIndexTransport {
 		// endpoints of a rename. Path-only merging can duplicate a document ID.
 		const inflight = groups(diff(sent, later)).map(g => makeConflict(g, sent, later, "in flight"));
 		const view = overlay(overlay(snapshot.records, [...this.conflicts, ...added]), inflight);
-		Y.transact(this.doc, () => {
+		Y.transact(this.doc, transaction => {
+			transaction.meta.set(MANAGED_REMOTE_ACTIVITY, true);
 			for (const c of added) this.doc.getMap(CONFLICTS).set(c.id, c);
 			const flat = this.doc.getMap<string>("docs");
 			for (const path of [...records.keys()]) if (!view[path]) { records.delete(path); flat.delete(path); }
@@ -306,10 +308,11 @@ export class ManagedIndexTransport {
 				if (record.type === "markdown") { if (flat.get(path) !== record.id) flat.set(path, record.id); }
 				else flat.delete(path);
 			}
-			const activity = this.doc.getMap<string>("docactivity_v0");
+			const activity = this.doc.getMap<string>(DOC_ACTIVITY_MAP);
 			for (const id of [...activity.keys()]) if (!(id in snapshot.activity) && activity.get(id) === markers[id]) activity.delete(id);
 			for (const [id, value] of Object.entries(snapshot.activity)) if (activity.get(id) === markers[id] && activity.get(id) !== value) activity.set(id, value);
-			this.doc.getMap<ManagedManifest>(BASE).set("snapshot", snapshot);
+			const saved = this.doc.getMap<ManagedManifest>(BASE);
+			if (!same(saved.get("snapshot"), snapshot)) saved.set("snapshot", snapshot);
 		}, this);
 		this.permissions = snapshot.permissions; this.owner = snapshot.owner;
 		this.connected = true; this.status(true); this.schedule(1000);
@@ -323,7 +326,7 @@ export class ManagedIndexTransport {
 		const base = this.snapshot;
 		const hadSnapshot = this.doc.getMap(BASE).has("snapshot"), binding = restoreBinding(base);
 		const changes = diff(overlay(base.records, this.conflicts), current);
-		const markers = this.doc.getMap<string>("docactivity_v0").toJSON() as Record<string, string>;
+		const markers = this.doc.getMap<string>(DOC_ACTIVITY_MAP).toJSON() as Record<string, string>;
 		const activity = Object.fromEntries(Object.entries(markers).filter(([id, value]) =>
 			base.activity[id] !== value && Object.entries(current).some(([path, record]) => record.id === id && !this.isBlocked(path, id)) && (base.owner || Object.entries(base.records).some(([path, record]) => record.id === id && base.permissions[path] === "write"))));
 		try {
@@ -384,6 +387,21 @@ export class ManagedIndexTransport {
 				throw new Error("The server changed again. Review the updated conflict before choosing.");
 			}
 			const desired = overlay(snapshot.records, [conflict]);
+			if (choice === "local") {
+				// Two clients can independently register the same native folder.
+				// Keep the existing server ID when the local folder is newly
+				// minted at that exact path. A move, a file or a server child
+				// absent from the local layout still needs the normal review.
+				const knownIds = new Set([...Object.values(conflict.base), ...Object.values(snapshot.records)].map(record => record.id));
+				const desiredIds = new Set(Object.values(desired).map(record => record.id));
+				for (const [path, local] of Object.entries(conflict.local)) {
+					const remote = snapshot.records[path];
+					if (isFolderRecord(local) && isFolderRecord(remote) && !knownIds.has(local.id) && !desiredIds.has(remote.id)) {
+						desired[path] = remote;
+						desiredIds.add(remote.id);
+					}
+				}
+			}
 			if (choice === "local" && Object.values(snapshot.records).some(record =>
 				!conflict.ids.includes(record.id) && !Object.values(desired).some(local => local.id === record.id))) {
 				throw new Error("New server files appeared inside this folder. Use the server layout first, then move or delete the folder after reviewing those files.");
@@ -392,8 +410,9 @@ export class ManagedIndexTransport {
 			this.check(generation, binding);
 			if (this.stopped || generation !== this.generation || !same(this.doc.getMap<ItemRecord>("filemeta_v0").toJSON(), current))
 				throw new Error("Local files changed during recovery. They are retained; review and retry.");
-			if (choice === "local") {
-				snapshot = await this.manifest(await this.request({ changes: diff(snapshot.records, desired), activity: {} }, binding));
+			const changes = choice === "local" ? diff(snapshot.records, desired) : [];
+			if (changes.length) {
+				snapshot = await this.manifest(await this.request({ changes, activity: {} }, binding));
 				this.observe(snapshot, base, true, generation);
 			}
 			// For a server decision finish archives originals; for a local decision

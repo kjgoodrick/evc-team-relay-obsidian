@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import { ManagedIndexTransport, type ManagedManifest } from "../../src/client/ManagedIndexTransport";
 import { platformFetch } from "../../src/platformFetch";
+import { DocActivityChannel } from "../../src/docActivity";
 import { ItemKind, type ItemRecord } from "../../src/ItemKinds";
 import type { BaseContentState } from "../../src/bases/BaseContentProtocol";
 import type { RestoreBinding } from "../../src/collaboration/RestoreGeneration";
@@ -493,6 +494,28 @@ test("a second server change during backup refuses the local decision without ar
 	expect(records.toJSON()).toEqual({ "Local.md": note("a") });
 });
 
+test("keeping the same local folder layout adopts server folder IDs and keeps the shared note identities", async () => {
+	const folder = (id: string): ItemRecord => ({ id, type: ItemKind.Folder, version: 0 });
+	const populated = { "Dinner/Tasks/Prep.md": note("prep") };
+	fetchMock.mockResolvedValueOnce(response(200, { ...empty(), records: populated }));
+	const { transport, doc, records } = setup(); await transport.flush();
+	doc.transact(() => {
+		records.set("Dinner", folder("local-dinner"));
+		records.set("Dinner/Tasks", folder("local-tasks"));
+	});
+	const remote = { ...empty(), records: { ...populated, Dinner: folder("server-dinner"), "Dinner/Tasks": folder("server-tasks") } };
+	fetchMock.mockResolvedValueOnce(response(409, {})).mockResolvedValueOnce(response(200, remote));
+	await transport.flush();
+	expect(transport.conflicts).toHaveLength(1);
+	const finish = jest.fn(async () => {});
+	fetchMock.mockResolvedValueOnce(response(200, remote));
+	await transport.resolve(transport.conflicts[0].id, "local", remote.records, async () => finish);
+	expect(finish).toHaveBeenCalledTimes(1);
+	expect(transport.conflicts).toHaveLength(0);
+	expect(records.toJSON()).toEqual(remote.records);
+	expect(fetchMock.mock.calls.map(call => call[1]?.method)).toEqual(["GET", "POST", "GET", "GET"]);
+});
+
 test("keeping a folder layout cannot delete a server child absent from the offline operation", async () => {
 	const folder = { id: "folder", type: ItemKind.Folder, version: 0 } as ItemRecord;
 	fetchMock.mockResolvedValueOnce(response(200, { ...empty(), records: { Folder: folder, "Folder/A.md": note("a") } }));
@@ -506,6 +529,20 @@ test("keeping a folder layout cannot delete a server child absent from the offli
 	await expect(transport.resolve(transport.conflicts[0].id, "local", remote.records, prepare)).rejects.toThrow("New server files");
 	expect(prepare).not.toHaveBeenCalled(); expect(transport.conflicts).toHaveLength(1);
 	expect(fetchMock.mock.calls.at(-1)![1]?.method).toBe("GET");
+});
+
+test("managed inventory announces new remote document activity to closed-note sync", async () => {
+	const { doc, transport } = setup();
+	const activity = new DocActivityChannel(doc), heard = jest.fn();
+	activity.subscribeRemote(heard);
+	try {
+		const remote = { ...empty(), records: { "Note.md": note("one") }, activity: { one: "fingerprint" } };
+		fetchMock.mockResolvedValue(response(200, remote));
+		await transport.flush();
+		await transport.flush();
+		expect(heard).toHaveBeenCalledTimes(1);
+		expect(heard).toHaveBeenCalledWith("one", "fingerprint");
+	} finally { activity.destroy(); }
 });
 
 test("JSON inventory refreshes preserve the local Yjs client identity", async () => {
