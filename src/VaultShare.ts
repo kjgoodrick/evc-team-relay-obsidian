@@ -1931,6 +1931,7 @@ export class VaultShare extends ProviderBacked {
 		diffLog?: string[],
 	): Promise<void> {
 		const dir = dirname(vpath);
+		if (dir === "." && isRootSharePath(this.path)) return;
 		if (!this.hasFileSync(dir)) {
 			await this.makeFolder(dir);
 			diffLog?.push(`made missing parent directory ${dir}`);

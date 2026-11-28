@@ -15,6 +15,17 @@ function fixture() {
 	return { share, vault, fileOps, doc, relocate };
 }
 
+test("an incoming note at the vault root does not try to create a dot directory", async () => {
+	const share = Object.create(VaultShare.prototype) as VaultShare;
+	const hasFileSync = jest.fn(() => false), makeFolder = jest.fn(async () => {});
+	Object.assign(share, { path: "", hasFileSync, makeFolder });
+	await share.ensureParentDir("New.md");
+	expect(hasFileSync).not.toHaveBeenCalled();
+	expect(makeFolder).not.toHaveBeenCalled();
+	await share.ensureParentDir("Nested/New.md");
+	expect(makeFolder).toHaveBeenCalledWith("Nested");
+});
+
 test.each(["teardown", "root move"])("a callback waiting on a parent directory cannot admit a native move after %s", async change => {
 	const s = fixture(), file = Object.assign(Object.create(TFile.prototype) as TFile, { path: "Team/Old.md" });
 	let finish!: () => void; s.share.ensureParentDir = jest.fn(() => new Promise<void>(resolve => { finish = resolve; }));
