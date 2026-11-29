@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.6
+- Fix incoming files and folders whose parent is the vault root so an initial sync can proceed to downloading files.
+- Resume managed note transfers after a folder layout conflict is resolved.
+- Hide local Relay recovery archives from Obsidian’s file explorer while keeping them on disk.
+
 ## 0.1.33
 - Fixed: a closed note could stay stuck after a device lost its own initial sync record when another collaborator's record had already incorporated it. The plugin now recognizes that case and resumes updates when text history is intact; notes with genuinely incomplete history remain protected from being overwritten.
 
