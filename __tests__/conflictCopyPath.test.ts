@@ -1,5 +1,5 @@
 import { describe, test, expect } from "@jest/globals";
-import { buildConflictCopyPath } from "../src/conflictCopyPath";
+import { buildConflictCopyPath, isConflictCopyPath, LEGACY_RECOVERY_FOLDER, RECOVERY_FOLDER } from "../src/conflictCopyPath";
 
 describe("buildConflictCopyPath", () => {
 	test("inserts the label before the extension, top-level file", () => {
@@ -25,4 +25,10 @@ describe("buildConflictCopyPath", () => {
 		const conflict = buildConflictCopyPath(original, "relay conflict x");
 		expect(conflict).not.toBe(original);
 	});
+});
+
+test.each([RECOVERY_FOLDER, LEGACY_RECOVERY_FOLDER])("excludes local recovery stored in %s", path => {
+	expect(isConflictCopyPath(path)).toBe(true);
+	expect(isConflictCopyPath(`Team/${path}/archive/Note.md`)).toBe(true);
+	expect(isConflictCopyPath(`Team/${path} notes.md`)).toBe(false);
 });

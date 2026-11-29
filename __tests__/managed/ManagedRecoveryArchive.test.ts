@@ -8,7 +8,7 @@ import { prepareRecoveryBackup, type RecoveryIO } from "../../src/ManagedRecover
 import { verifyRecoveryArchive, inspectRecoveryArchive, recoveryCompletionText, type RecoveryArchiveReference, type RecoveryArchiveFile } from "../../src/ManagedRecoveryArchive";
 import { SourceSelectionJournal } from "../../src/storage/source-selection-journal";
 import { RemoteFolderAddress, ResourceAddress } from "../../src/ResourceAddress";
-import { RECOVERY_FOLDER } from "../../src/conflictCopyPath";
+import { LEGACY_RECOVERY_FOLDER, RECOVERY_FOLDER } from "../../src/conflictCopyPath";
 
 let root: string;
 let io: RecoveryIO;
@@ -71,6 +71,13 @@ test.each(["missing", "changed", "folder"])("a %s completion marker never means 
 	if (state === "changed") { const bytes = new Uint8Array(await io.readBinary(name)); bytes[0] ^= 1; await io.writeBinary(name, bytes.buffer); }
 	else { await fs.unlink(path.join(root, name)); if (state === "folder") await io.mkdir(name); }
 	await expect(verifyRecoveryArchive(io, backup.reference)).rejects.toThrow();
+});
+
+test("a saved visible-folder reference still verifies after the recovery directory is hidden", async () => {
+	const backup = await archive();
+	expect(backup.path.startsWith(".")).toBe(true);
+	const oldReference = { ...backup.reference, path: backup.path.replace(RECOVERY_FOLDER, LEGACY_RECOVERY_FOLDER) };
+	await expect(verifyRecoveryArchive(io, oldReference)).resolves.toMatchObject({ reference: oldReference });
 });
 
 test.each(["../outside", "/absolute", "Other/archive", `${RECOVERY_FOLDER}/../escape`, `${RECOVERY_FOLDER}/a\\escape`, `${RECOVERY_FOLDER}/a:stream`])("unsafe archive reference %s is refused before I/O", async archivePath => {

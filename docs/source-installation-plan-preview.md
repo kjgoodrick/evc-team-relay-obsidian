@@ -17,7 +17,7 @@ A vault-root original remains unsupported. A path in a plan does not prove write
 isolation, capture current native state or authorize an overwrite.
 
 Native paths are validated separately from artifact locations. Staging always
-uses `Relay Recovery (local only)/Source installations/<plan UUID>` with
+uses `.Relay Recovery (local only)/Source installations/<plan UUID>` with
 `plan.json`, `inventory.yjs`, `files/<entry UUID>.bin`, and
 `sources/<entry UUID>.yjs`. Untrusted native paths never select staging files.
 Markdown/Canvas records require both native and source artifacts; attachments

@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
 import { BASE_LOCAL_QUOTA, baseId, basePath, baseRestoreBinding, copyBaseBytes, copyBasePending, parseBaseAccepted, parseBaseRestoreContext, validateBaseSnapshot,
 	type BaseSnapshot, type BasePending, type BaseWithdrawal, type BaseAccepted } from "./BaseContentProtocol";
-import { RECOVERY_FOLDER } from "../conflictCopyPath";
+import { isConflictCopyPath, recoveryRelativePath } from "../conflictCopyPath";
 import { restoreGeneration, restoreMetadata, type RestoreBinding, type RestoreContext } from "../collaboration/RestoreGeneration";
 import { BaseContentFailure } from "./BaseContentTransport";
 
@@ -136,7 +136,7 @@ export class BaseSyncStore {
 		});
 	}
 	async prepareRetirementMove(entryId: string, revision: number, path: string, localBytes: ArrayBuffer): Promise<void> {
-		if (!basePath(path) || !path.startsWith(RECOVERY_FOLDER + "/")) throw new Error("Invalid Bases recovery destination");
+		if (typeof path !== "string" || path.length > 512 || !basePath(recoveryRelativePath(path))) throw new Error("Invalid Bases recovery destination");
 		const local = copyBaseBytes(localBytes);
 		await this.transaction("readwrite", async tx => {
 			const before = await this.current(tx, entryId); this.check(before, revision);
@@ -156,7 +156,7 @@ export class BaseSyncStore {
 	/** Persist the exact local creation before calling Vault.create. Restoration
 	 * never settles old requests or reuses the retired managed identity. */
 	async prepareRestore(entryId: string, revision: number, path: string, bytes: ArrayBuffer, label: string): Promise<BaseRestore> {
-		if (!basePath(path) || !path.toLowerCase().endsWith(".base") || path.startsWith(RECOVERY_FOLDER + "/")) throw new Error("Choose a new .base file inside the shared folder.");
+		if (!basePath(path) || !path.toLowerCase().endsWith(".base") || isConflictCopyPath(path)) throw new Error("Choose a new .base file inside the shared folder.");
 		const restore: BaseRestore = { id: uuidv4(), path, bytes: copyBaseBytes(bytes), label: label.slice(0, 160), state: "prepared" };
 		await this.transaction("readwrite", async tx => {
 			const before = await this.current(tx, entryId); this.check(before, revision);

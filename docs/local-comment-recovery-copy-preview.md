@@ -2,7 +2,7 @@
 
 This preview adds **Save recovery copy** to **Comment storage on this device**.
 It works offline for the current account, vault and shared folder. Team Relay
-writes a new folder beneath `Relay Recovery (local only)` and verifies every
+writes a new folder beneath `.Relay Recovery (local only)` and verifies every
 written file before reporting success. No source draft or waiting change is
 sent, edited or discarded by export.
 

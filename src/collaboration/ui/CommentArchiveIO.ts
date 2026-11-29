@@ -1,4 +1,4 @@
-import { TFolder, type App } from "obsidian";
+import type { App } from "obsidian";
 import type { LocalWorkIO } from "../LocalWorkRecovery";
 import { trackNativeDocumentWrite } from "../../storage/native-document-writes";
 
@@ -8,9 +8,11 @@ export function commentArchiveIO(app: App): LocalWorkIO {
 	const vault = app.vault;
 	return {
 		mkdir: async path => {
-			let file = vault.getAbstractFileByPath(path);
-			if (!file) { try { file = await trackNativeDocumentWrite(vault, path, () => vault.createFolder(path)); } catch { file = vault.getAbstractFileByPath(path); } }
-			if (!(file instanceof TFolder)) throw new Error("The local recovery folder is unavailable.");
+			const stat = await vault.adapter.stat(path);
+			if (stat?.type === "folder") return;
+			if (stat) throw new Error("The local recovery folder is unavailable.");
+			try { await trackNativeDocumentWrite(vault, path, () => vault.adapter.mkdir(path)); }
+			catch (error) { if ((await vault.adapter.stat(path))?.type !== "folder") throw error; }
 		},
 		write: async (path, text) => { await trackNativeDocumentWrite(vault, path, () => vault.create(path, text)); },
 		writeBinary: async (path, bytes) => { await trackNativeDocumentWrite(vault, path, () => vault.createBinary(path, bytes)); },

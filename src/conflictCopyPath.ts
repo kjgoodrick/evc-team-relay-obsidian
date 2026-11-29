@@ -9,7 +9,21 @@ import { dirname, join } from "path-browserify";
  * write side.
  */
 const CONFLICT_COPY_SUFFIX = /\((?:relay conflict|relay deleted)[^()]*\)(?:\.[^./]+)?$/;
-export const RECOVERY_FOLDER = "Relay Recovery (local only)";
+export const LEGACY_RECOVERY_FOLDER = "Relay Recovery (local only)";
+export const RECOVERY_FOLDER = `.${LEGACY_RECOVERY_FOLDER}`;
+
+export function isRecoveryDirectory(name: string): boolean {
+	return name.toLowerCase() === RECOVERY_FOLDER.toLowerCase() ||
+		name.toLowerCase() === LEGACY_RECOVERY_FOLDER.toLowerCase();
+}
+
+/** Recovery references are vault-relative and must name a child of either root. */
+export function recoveryRelativePath(path: string): string | undefined {
+	const slash = path.indexOf("/");
+	if (slash < 0) return;
+	const root = path.slice(0, slash);
+	if (root === RECOVERY_FOLDER || root === LEGACY_RECOVERY_FOLDER) return path.slice(slash + 1);
+}
 
 /**
  * True when `path` is one of the plugin's own recovery copies
@@ -18,7 +32,7 @@ export const RECOVERY_FOLDER = "Relay Recovery (local only)";
  * nests them on the next conflict.
  */
 export function isConflictCopyPath(path: string): boolean {
-	return path.split("/").includes(RECOVERY_FOLDER) || CONFLICT_COPY_SUFFIX.test(path);
+	return path.split("/").some(isRecoveryDirectory) || CONFLICT_COPY_SUFFIX.test(path);
 }
 
 export function buildConflictCopyPath(docPath: string, label: string): string {

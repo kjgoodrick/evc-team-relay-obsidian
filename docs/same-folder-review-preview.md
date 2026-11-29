@@ -35,7 +35,7 @@ file/directory transitions and case-only changes; the
 applies these recipes and checks the complete result while keeping recovery pending.
 
 The artifact is exclusively created at
-`Relay Recovery (local only)/Source reviews/<UUID>/review.json`, read back,
+`.Relay Recovery (local only)/Source reviews/<UUID>/review.json`, read back,
 hash-checked, and bound to the prepared source journal using revision comparison.
 An adapter reopened after restart can read it but cannot overwrite it. Two
 reviewers cannot both save against the same revision. Choices may be replaced by

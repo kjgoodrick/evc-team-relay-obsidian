@@ -1,8 +1,8 @@
 import type { ItemRecord } from "./ItemKinds";
-import { RECOVERY_FOLDER } from "./conflictCopyPath";
+import { LEGACY_RECOVERY_FOLDER, RECOVERY_FOLDER, isRecoveryDirectory, recoveryRelativePath } from "./conflictCopyPath";
 import { sha256Hex } from "./contentDigest";
 import { restoreGeneration } from "./collaboration/RestoreGeneration";
-import { inspectRecoveryArchive, type RecoveryArchiveReader, type RecoveryArchiveReference } from "./ManagedRecoveryArchive";
+import { inspectRecoveryArchive, resolveRecoveryReadPath, type RecoveryArchiveReader, type RecoveryArchiveReference } from "./ManagedRecoveryArchive";
 import { sourceInventoryCacheSync, type SourceInventoryIdentity } from "./storage/source-document-cache";
 import { ResourceAddress, RemoteFolderAddress } from "./ResourceAddress";
 
@@ -50,10 +50,10 @@ function digest(value: unknown): string {
 	return value;
 }
 const key = (path: string) => path.normalize("NFC").toLowerCase();
-function path(value: unknown): string {
+function path(value: unknown, recoveryArchive = false): string {
 	if (typeof value !== "string" || !value || value.length > 2048 || utf8.encode(value).byteLength > 2048 || value.normalize("NFC") !== value
 		|| /[\\:<>"|?*]/.test(value) || /[\uD800-\uDFFF]/u.test(value) || [...value].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
-		|| value.split("/").some(part => !part || part.length > 85 && utf8.encode(part).byteLength > 255 || part.startsWith(".") || /[. ]$/.test(part)
+		|| value.split("/").some((part, index) => !part || part.length > 85 && utf8.encode(part).byteLength > 255 || (part.startsWith(".") && !(recoveryArchive && index === 0 && part === RECOVERY_FOLDER)) || /[. ]$/.test(part)
 			|| /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) throw fail();
 	return value;
 }
@@ -61,7 +61,7 @@ function path(value: unknown): string {
 /** The durable activation location uses the same native-root rules as a plan. */
 export function sourceInstallationNativeRoot(value: unknown): string {
 	const root = path(value);
-	if (overlaps(root, RECOVERY_FOLDER) || root.split("/").some(part => key(part) === key(RECOVERY_FOLDER))) throw fail();
+	if (root.split("/").some(isRecoveryDirectory)) throw fail();
 	return root;
 }
 const overlaps = (a: string, b: string) => key(a) === key(b) || key(a).startsWith(key(b) + "/") || key(b).startsWith(key(a) + "/");
@@ -103,8 +103,8 @@ export function parseSourceInstallationPlan(value: unknown): SourceInstallationP
 	uuid(folder.folderGuid);
 	if (JSON.parse(descriptor.identity).controlPlaneUrl !== source.controlPlaneUrl) throw fail();
 	exact(value.archive, ["path", "manifestSha256"]);
-	const archive = { path: path(value.archive.path), manifestSha256: digest(value.archive.manifestSha256) };
-	if (!archive.path.startsWith(RECOVERY_FOLDER + "/")) throw fail();
+	const archive = { path: path(value.archive.path, true), manifestSha256: digest(value.archive.manifestSha256) };
+	if (!recoveryRelativePath(archive.path)) throw fail();
 	const originalRoot = sourceInstallationNativeRoot(value.originalRoot), destinationRoot = sourceInstallationNativeRoot(value.destinationRoot);
 	if (value.mode === "existing-folder" ? originalRoot !== destinationRoot : overlaps(originalRoot, destinationRoot)) throw fail();
 	const inventory = artifact(value.inventory, MAX_SOURCE), ids = new Set<string>();
@@ -116,7 +116,7 @@ export function parseSourceInstallationPlan(value: unknown): SourceInstallationP
 		const folder = entryRecord.type === "folder", editing = entryRecord.type === "markdown" || entryRecord.type === "canvas";
 		exact(row, ["path", "record", ...(folder ? [] : ["file"]), ...(editing ? ["source"] : [])]);
 		const name = path(row.path);
-		if (name.split("/").some(part => key(part) === key(RECOVERY_FOLDER)) || ids.has(entryRecord.id)) throw fail();
+		if (name.split("/").some(isRecoveryDirectory) || ids.has(entryRecord.id)) throw fail();
 		if (utf8.encode(`${destinationRoot}/${name}`).byteLength > 4096) throw fail();
 		const parts = name.split("/");
 		pathComponents += parts.length; if (pathComponents > MAX_PATH_COMPONENTS) throw fail();
@@ -172,7 +172,7 @@ export async function verifySourceInstallationPlan(io: RecoveryArchiveReader, in
 	const reference = Object.freeze({ id: uuid(input?.id), sha256: digest(input?.sha256) });
 	const scopeIdentity = sourceInventoryCacheSync({ ...expected.source }).identity, reviewId = uuid(expected.reviewId);
 	const archiveReference = { ...expected.archive };
-	const root = sourceInstallationPath(reference.id), checkContext = options.check, signal = options.signal, timeout = options.timeoutMs ?? 30_000;
+	const checkContext = options.check, signal = options.signal, timeout = options.timeoutMs ?? 30_000;
 	if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 30_000) throw fail();
 	const cancelled = () => Object.assign(new Error("Source installation verification was cancelled"), { name: "AbortError" });
 	const check = () => { if (signal?.aborted) throw cancelled(); checkContext?.(); };
@@ -185,6 +185,9 @@ export async function verifySourceInstallationPlan(io: RecoveryArchiveReader, in
 		try { const result = await Promise.race([Promise.resolve().then(() => { check(); return action(); }), interrupted]); check(); return result; }
 		finally { window.clearTimeout(timer); if (abort) signal?.removeEventListener("abort", abort); }
 	};
+	const stagingPath = sourceInstallationPath(reference.id);
+	const root = archiveReference.path.startsWith(LEGACY_RECOVERY_FOLDER + "/")
+		? await bounded(() => resolveRecoveryReadPath(io, stagingPath)) : stagingPath;
 	const read = async (name: string, maxBytes: number, expectedSize?: number) => {
 		const file = `${root}/${name}`, stat = await bounded(() => io.stat(file));
 		if (!stat || stat.type !== "file" || !Number.isSafeInteger(stat.size) || stat.size < 0 || stat.size > maxBytes

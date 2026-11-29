@@ -26,7 +26,15 @@ async function fixture(quota?: number) {
 	};
 	put(absolute, "local edit"); let beforeRename = () => {}, afterRename = () => {};
 	const vault = {
-		getAbstractFileByPath: (path: string) => nodes.get(path) ?? null,
+		getAbstractFileByPath: (path: string) => path.startsWith(".") ? null : nodes.get(path) ?? null,
+		adapter: {
+			stat: async (path: string) => {
+				const node = nodes.get(path);
+				return node ? { type: node instanceof TFolder ? "folder" : "file", size: contents.get(path)?.byteLength ?? 0 } : null;
+			},
+			mkdir: async (path: string) => { await vault.createFolder(path); },
+			readBinary: async (path: string) => contents.get(path)!.slice(0),
+		},
 		readBinary: jest.fn(async (file: TFile) => contents.get(file.path)!.slice(0)),
 		createFolder: jest.fn(async (path: string) => {
 			if (nodes.has(path)) throw new Error("occupied"); const folder = Object.assign(Object.create(TFolder.prototype) as TFolder, { path }); nodes.set(path, folder); return folder;

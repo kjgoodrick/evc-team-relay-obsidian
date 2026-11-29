@@ -1,4 +1,4 @@
-import { RECOVERY_FOLDER } from "./conflictCopyPath";
+import { LEGACY_RECOVERY_FOLDER, RECOVERY_FOLDER, recoveryRelativePath } from "./conflictCopyPath";
 import { sha256Hex } from "./contentDigest";
 
 export interface RecoveryArchiveReference { path: string; manifestSha256: string }
@@ -66,13 +66,24 @@ export async function verifyRecoveryArchive(io: RecoveryArchiveReader, input: Re
 	return { reference, fileCount, totalBytes };
 }
 
+export async function resolveRecoveryReadPath(io: Pick<RecoveryArchiveReader, "stat">, path: string): Promise<string> {
+	const relative = recoveryRelativePath(path);
+	if (!relative) return path;
+	let exists;
+	try { exists = await io.stat(path); }
+	catch (error) { if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error; }
+	if (exists) return path;
+	const alternateRoot = path.startsWith(RECOVERY_FOLDER + "/") ? LEGACY_RECOVERY_FOLDER : RECOVERY_FOLDER;
+	return `${alternateRoot}/${relative}`;
+}
+
 /** Explicit metadata inspection for recovery comparison. Returned immutable
  * descriptors are observations bound to the verified manifest, not permission
  * to overwrite live files. Ordinary verification retains its summary-only API. */
 export async function inspectRecoveryArchive(io: RecoveryArchiveReader, input: RecoveryArchiveReference, options: RecoveryArchiveVerification = {}) {
 	const reference = { path: input?.path, manifestSha256: input?.manifestSha256 };
 	requireRecoveryRelativePath(reference.path);
-	if (!reference.path.startsWith(RECOVERY_FOLDER + "/") || reference.path.length > 2048 || reference.path.includes(":")
+	if (!recoveryRelativePath(reference.path) || reference.path.length > 2048 || reference.path.includes(":")
 		|| typeof reference.manifestSha256 !== "string" || !hashPattern.test(reference.manifestSha256)) throw new Error("Invalid recovery archive reference");
 	const bound = { ...limits };
 	for (const key of Object.keys(limits) as (keyof typeof limits)[]) {
@@ -95,8 +106,10 @@ export async function inspectRecoveryArchive(io: RecoveryArchiveReader, input: R
 		try { const result = await Promise.race([Promise.resolve().then(() => { check(); return action(); }), interrupted]); check(); return result; }
 		finally { window.clearTimeout(timer); if (abort) signal?.removeEventListener("abort", abort); }
 	};
+	const storagePath = reference.path.startsWith(LEGACY_RECOVERY_FOLDER + "/")
+		? await bounded(() => resolveRecoveryReadPath(io, reference.path)) : reference.path;
 	const read = async (path: string, maxBytes: number, expectedBytes?: number): Promise<ArrayBuffer> => {
-		const full = `${reference.path}/${path}`, stat = await bounded(() => io.stat(full));
+		const full = `${storagePath}/${path}`, stat = await bounded(() => io.stat(full));
 		if (!stat || stat.type !== "file" || !Number.isSafeInteger(stat.size) || stat.size < 0 || stat.size > maxBytes
 			|| expectedBytes !== undefined && stat.size !== expectedBytes) throw new Error(`Recovery file verification failed: ${path}`);
 		const actual = await bounded(() => io.readBinary(full));

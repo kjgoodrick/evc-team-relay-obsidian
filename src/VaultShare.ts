@@ -86,7 +86,7 @@ import { retiredBaseEntries } from "./bases/BaseContentProtocol";
 import { currentToggles } from "./featureToggleState";
 import { findNestingConflictPath } from "./vaultShareNesting";
 import { isRootSharePath, resolveShareFolder, toSharePath } from "./vaultRootPath";
-import { buildConflictCopyPath, isConflictCopyPath, RECOVERY_FOLDER } from "./conflictCopyPath";
+import { buildConflictCopyPath, isConflictCopyPath, isRecoveryDirectory, RECOVERY_FOLDER } from "./conflictCopyPath";
 import { partitionByKnownGuid } from "./mintGate";
 import { DocActivityChannel } from "./docActivity";
 import {
@@ -659,7 +659,7 @@ export class VaultShare extends ProviderBacked {
 				for (const part of path.split("/")) {
 					parent = parent ? `${parent}/${part}` : part; check();
 					const exists = await this.vaultApi.adapter.exists(parent); check();
-					if (!exists) { await mutate(parent, () => this.vaultApi.createFolder(parent)); check(); }
+					if (!exists) { await mutate(parent, () => this.vaultApi.adapter.mkdir(parent)); check(); }
 				}
 			},
 			write: async (path, text) => { check(); await mutate(path, () => this.vaultApi.adapter.write(path, text)); check(); },
@@ -711,7 +711,7 @@ export class VaultShare extends ProviderBacked {
 				}
 				const files: RecoveryCapture["files"] = [];
 				for (const file of this.vaultApi.getAllLoadedFiles()) {
-					if (!(file instanceof TFile) || !this.containsPath(file.path) || file.path.split("/").includes(RECOVERY_FOLDER)) continue;
+					if (!(file instanceof TFile) || !this.containsPath(file.path) || file.path.split("/").some(isRecoveryDirectory)) continue;
 					const path = file.path, bytes = await this.vaultApi.readBinary(file); check();
 					if (file.path !== path) throw new Error("A local file moved during recovery capture. Review and retry.");
 					files.push({ path, bytes });

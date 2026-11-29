@@ -11,7 +11,7 @@ Read permission is sufficient. The server must advertise `discussion_export`
 Open comments and choose **Export discussions**. The dialog shows the selected
 note/view, explains exclusions, and defaults to including comment picture files.
 **Save discussion archive** captures current authorized server state and saves a
-unique `Discussions-<UUID>` folder beneath `Relay Recovery (local only)`.
+unique `Discussions-<UUID>` folder beneath `.Relay Recovery (local only)`.
 Team Relay excludes this folder from synchronization; other backup tools may copy
 it. The files are unencrypted and are not erased by later access/content changes.
 

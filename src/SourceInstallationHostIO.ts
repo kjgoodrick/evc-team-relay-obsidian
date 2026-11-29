@@ -1,4 +1,4 @@
-import { RECOVERY_FOLDER } from "./conflictCopyPath";
+import { LEGACY_RECOVERY_FOLDER, RECOVERY_FOLDER, recoveryRelativePath } from "./conflictCopyPath";
 import { requireRecoveryRelativePath, type RecoveryArchiveReader } from "./ManagedRecoveryArchive";
 import { sourceInstallationPath } from "./SourceInstallationPlan";
 import type { SourceInstallationStageIO } from "./SourceInstallationStaging";
@@ -29,7 +29,7 @@ export function createSourceInstallationHostIO(host: SourceInstallationHost, che
 	const check = () => { if (host.adapter !== adapter || host.nativeWriteOwner !== owner) throw new Error("The recovery vault adapter changed"); checkContext(); };
 	const recoveryPath = (path: string) => {
 		requireRecoveryRelativePath(path);
-		if (path.includes(":") || path !== RECOVERY_FOLDER && !path.startsWith(RECOVERY_FOLDER + "/")) throw new Error("Installation I/O is outside local recovery storage");
+		if (path.includes(":") || path !== RECOVERY_FOLDER && path !== LEGACY_RECOVERY_FOLDER && !recoveryRelativePath(path)) throw new Error("Installation I/O is outside local recovery storage");
 	};
 	const rootOf = (path: string) => {
 		const collection = [parent, reviewParent].find(prefix => path.startsWith(prefix + "/"));

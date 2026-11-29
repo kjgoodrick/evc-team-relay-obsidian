@@ -1,5 +1,5 @@
 import { restoreGeneration } from "../collaboration/RestoreGeneration";
-import { RECOVERY_FOLDER } from "../conflictCopyPath";
+import { recoveryRelativePath } from "../conflictCopyPath";
 import { sourceInventoryCache, type SourceInventoryIdentity } from "./source-document-cache";
 import { notifySourceSelection } from "./source-selection-events";
 import { sourceInstallationNativeRoot } from "../SourceInstallationPlan";
@@ -69,7 +69,7 @@ function nativeReview(value: SourceNativeReviewReference): SourceNativeReviewRef
 }
 function preparation(value: SourcePreparation): SourcePreparation {
 	const path = value?.archive?.path;
-	if (typeof path !== "string" || path.length > 2048 || !path.startsWith(RECOVERY_FOLDER + "/")
+	if (typeof path !== "string" || path.length > 2048 || !recoveryRelativePath(path)
 		|| path.includes("\\") || path.includes(":") || [...path].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
 		|| path.split("/").some(part => !part || part === "." || part === "..")) throw invalid();
 	return { archive: { path, manifestSha256: digest(value.archive.manifestSha256) }, plan: { id: uuid(value.plan?.id), sha256: digest(value.plan?.sha256) },

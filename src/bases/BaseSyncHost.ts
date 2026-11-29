@@ -1,4 +1,4 @@
-import { Component, Notice, TFile, TFolder, normalizePath, type Plugin } from "obsidian";
+import { Component, Notice, TFile, normalizePath, type Plugin } from "obsidian";
 import type { AuthSession } from "../AuthSession";
 import { isAttachmentFile, type AttachmentFile } from "../AttachmentFile";
 import { ItemKind, type ItemRecord } from "../ItemKinds";
@@ -437,10 +437,13 @@ export class BaseSyncHost extends Component {
 	}
 	async export(folder: VaultShare, entryId: string): Promise<string> {
 		const slot = await this.requireSlot(folder), vault = this.plugin.app.vault;
-		let root = vault.getAbstractFileByPath(RECOVERY_FOLDER);
-		if (!root) { try { root = await trackNativeDocumentWrite(vault, RECOVERY_FOLDER, () => vault.createFolder(RECOVERY_FOLDER)); } catch { root = vault.getAbstractFileByPath(RECOVERY_FOLDER); } }
-		if (!(root instanceof TFolder)) throw new Error("The local recovery folder is unavailable.");
-		const path = `${RECOVERY_FOLDER}/Bases-${crypto.randomUUID()}`; await trackNativeDocumentWrite(vault, path, () => vault.createFolder(path));
+		const root = await vault.adapter.stat(RECOVERY_FOLDER);
+		if (root && root.type !== "folder") throw new Error("The local recovery folder is unavailable.");
+		if (!root) {
+			try { await trackNativeDocumentWrite(vault, RECOVERY_FOLDER, () => vault.adapter.mkdir(RECOVERY_FOLDER)); }
+			catch (error) { if ((await vault.adapter.stat(RECOVERY_FOLDER))?.type !== "folder") throw error; }
+		}
+		const path = `${RECOVERY_FOLDER}/Bases-${crypto.randomUUID()}`; await trackNativeDocumentWrite(vault, path, () => vault.adapter.mkdir(path));
 		const write = async (name: string, record: unknown) => {
 			if (!slot.current()) throw new Error("Account changed. Export stopped; completed recovery files are retained.");
 			const target = `${path}/${name}.json`, text = JSON.stringify({ format: "team-relay-bases-recovery", version: 1, identity: slot.store!.identity, record },

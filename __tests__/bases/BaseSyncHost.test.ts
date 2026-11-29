@@ -11,7 +11,7 @@ import { KindRegistry, ItemKind } from "../../src/ItemKinds";
 import { platformFetch } from "../../src/platformFetch";
 import { sha256Hex } from "../../src/contentDigest";
 import { decodeBaseBytes, encodeBaseBytes, type BaseSnapshot, type BaseRecord } from "../../src/bases/BaseContentProtocol";
-import { isConflictCopyPath } from "../../src/conflictCopyPath";
+import { RECOVERY_FOLDER, isConflictCopyPath } from "../../src/conflictCopyPath";
 import { same } from "../../src/client/managedRecovery";
 import type { BaseRegistrySnapshot } from "../../src/bases/BaseRegistryProtocol";
 import { BaseRegistryStore } from "../../src/bases/BaseRegistryStore";
@@ -37,16 +37,22 @@ async function fixture(local = "views: []\n", remoteValue: string | null = local
 	const node = Object.assign(Object.create(TFile.prototype) as TFile, { path: "Team/" + path, stat: { mtime: 1, ctime: 1, size: bytes(local).byteLength } });
 	const nodes = new Map<string, TFile | TFolder>([[node.path, node]]), exports = new Map<string, string>();
 	nodes.set("Team", Object.assign(Object.create(TFolder.prototype) as TFolder, { path: "Team" }));
+	const hiddenFolders = new Set<string>();
 	const events = new Map<string, (...args: unknown[]) => void>(); let beforeWrite = () => {};
 	const vault = { on: (event: string, handler: (...args: unknown[]) => void) => { events.set(event, handler); },
 		getAbstractFileByPath: (name: string) => nodes.get(name) ?? null,
+		adapter: {
+			stat: async (name: string) => hiddenFolders.has(name) ? { type: "folder", size: 0 } : null,
+			mkdir: async (name: string) => { if (hiddenFolders.has(name)) throw new Error("exists"); hiddenFolders.add(name); },
+		},
 		readBinary: jest.fn(async () => bytes(disk)),
 		process: jest.fn(async (_file: TFile, action: (value: string) => string) => { beforeWrite(); disk = action(disk); node.stat.mtime++; return disk; }),
 		create: jest.fn(async (name: string, value: string) => {
-			if (nodes.has(name)) throw new Error("exists");
-			const created = Object.assign(Object.create(TFile.prototype) as TFile, { path: name }); nodes.set(name, created); exports.set(name, value); return created;
+			if (nodes.has(name) || exports.has(name)) throw new Error("exists");
+			exports.set(name, value);
+			if (name.startsWith(RECOVERY_FOLDER + "/")) return null;
+			const created = Object.assign(Object.create(TFile.prototype) as TFile, { path: name }); nodes.set(name, created); return created;
 		}),
-		createFolder: jest.fn(async (name: string) => { if (nodes.has(name)) throw new Error("exists"); const created = Object.assign(Object.create(TFolder.prototype) as TFolder, { path: name }); nodes.set(name, created); return created; }),
 	};
 	const manifest = { owner: true, records: { [path]: remote.state.record } as Record<string, BaseRecord>, permissions: { [path]: "write" },
 		base_content: { protocol_version: 1, enabled: true, recovery: true, versions: remote.state.content_version ? { [entryId]: remote.state.content_version } : {} as Record<string, string> } };
@@ -257,6 +263,7 @@ test("local recovery export includes exact copies and stays outside synchronizat
 	const s = await fixture("local", "server"); try {
 		await s.file.runSync(); await s.host.resolve(s.folder, s.file, await s.host.review(s.folder, s.file), "server");
 		const exported = await s.host.export(s.folder, entryId);
+		expect(exported.startsWith(RECOVERY_FOLDER + "/")).toBe(true);
 		expect(isConflictCopyPath(exported)).toBe(true); expect(s.exports.size).toBe(3);
 		const values = [...s.exports.values()].join("\n"); expect(values).toContain(encodeBaseBytes(bytes("local"))); expect(values).not.toContain("synthetic-token");
 	} finally { s.close(); }

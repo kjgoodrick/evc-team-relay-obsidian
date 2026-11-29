@@ -1,6 +1,7 @@
-import { TFile, TFolder, type Vault } from "obsidian";
-import { RECOVERY_FOLDER } from "../conflictCopyPath";
-import { basePath } from "./BaseContentProtocol";
+import { TFile, type Vault } from "obsidian";
+import { RECOVERY_FOLDER, recoveryRelativePath } from "../conflictCopyPath";
+import { resolveRecoveryReadPath } from "../ManagedRecoveryArchive";
+import { BASE_CONTENT_LIMIT, basePath } from "./BaseContentProtocol";
 import { BaseContentFailure } from "./BaseContentTransport";
 import { NativeBaseFile } from "./NativeBaseFile";
 import { sameBaseBytes, type BaseLocalFile, type BaseSyncLock } from "./BaseSyncRunner";
@@ -53,26 +54,32 @@ export class BaseRetirementController {
 			const retired = record.retirement;
 			if (!retired || record.revision !== reviewed.record.revision) throw new BaseContentFailure("pause", "base_review_changed");
 			this.check(entryId, retired.path);
-			if (retired.move?.state === "complete") return retired.move.path;
+			if (retired.move?.state === "complete") return resolveRecoveryReadPath(this.vault.adapter, retired.move.path);
 			const local = await this.local(entryId, retired.path); this.check(entryId, retired.path);
 			if (!sameBaseBytes(local.bytes, reviewed.local.bytes) || local.identity !== reviewed.local.identity) throw new BaseContentFailure("pause", "base_review_changed");
 			if (local.bytes === null) {
 				// Restart after the rename but before its local acknowledgement.
 				const intent = retired.move;
 				if (!intent) throw new Error("The local file is missing. Export retained copies to recover its contents.");
-				const recovered = await new NativeBaseFile(this.vault, intent.path, () => this.access.current(entryId, retired.path)).read();
-				if (!sameBaseBytes(recovered.bytes, intent.local)) throw new Error("The recovery file changed or is missing. Export the retained originals and review the recovery folder.");
-				await this.store.completeRetirementMove(entryId, intent.path); return intent.path;
+				const recovered = await resolveRecoveryReadPath(this.vault.adapter, intent.path);
+				const stat = await this.vault.adapter.stat(recovered);
+				if (stat?.type !== "file" || stat.size > BASE_CONTENT_LIMIT ||
+					!sameBaseBytes(await this.vault.adapter.readBinary(recovered), intent.local)) throw new Error("The recovery file changed or is missing. Export the retained originals and review the recovery folder.");
+				this.check(entryId, retired.path);
+				await this.store.completeRetirementMove(entryId, intent.path); return recovered;
 			}
-			const destination = retired.move?.path ?? `${RECOVERY_FOLDER}/Bases-removed-${crypto.randomUUID()}/${retired.path.split("/").pop()!}`;
-			if (this.vault.getAbstractFileByPath(destination)) throw new Error("The recovery destination is occupied. Both files are retained; review the recovery folder.");
-			await this.store.prepareRetirementMove(entryId, record.revision, destination, local.bytes);
+			const savedPath = retired.move?.path ?? `${RECOVERY_FOLDER}/Bases-removed-${crypto.randomUUID()}/${retired.path.split("/").pop()!}`;
+			const relative = recoveryRelativePath(savedPath);
+			if (!relative) throw new Error("The saved recovery destination is invalid.");
+			const destination = `${RECOVERY_FOLDER}/${relative}`;
+			if (await this.vault.adapter.stat(await resolveRecoveryReadPath(this.vault.adapter, destination))) throw new Error("The recovery destination is occupied. Both files are retained; review the recovery folder.");
+			await this.store.prepareRetirementMove(entryId, record.revision, savedPath, local.bytes);
 			record = await this.store.get(entryId);
 			await this.ensureFolder(RECOVERY_FOLDER);
 			await this.ensureFolder(destination.slice(0, destination.lastIndexOf("/")));
 			this.check(entryId, retired.path);
 			const file = this.vault.getAbstractFileByPath(this.access.absolute(retired.path));
-			if (!(file instanceof TFile) || file !== local.identity || this.vault.getAbstractFileByPath(destination)) throw new BaseContentFailure("pause", "base_review_changed");
+			if (!(file instanceof TFile) || file !== local.identity || await this.vault.adapter.stat(destination)) throw new BaseContentFailure("pause", "base_review_changed");
 			const latest = await this.local(entryId, retired.path);
 			if (!sameBaseBytes(latest.bytes, local.bytes) || latest.identity !== local.identity) throw new BaseContentFailure("pause", "base_review_changed");
 			this.check(entryId, retired.path);
@@ -80,14 +87,16 @@ export class BaseRetirementController {
 			// after the final read. The reviewed snapshot is also already durable.
 			await trackNativeSourceMutation(this.vault, [file.path, destination], () => this.vault.rename(file, destination));
 			this.check(entryId, retired.path);
-			if (this.vault.getAbstractFileByPath(destination) !== file || file.path !== destination) throw new Error("Check the recovery folder before continuing.");
+			if ((await this.vault.adapter.stat(destination))?.type !== "file") throw new Error("Check the recovery folder before continuing.");
 			await this.store.completeRetirementMove(entryId, record.retirement!.move!.path);
 			return destination;
 		});
 	}
 	private async ensureFolder(path: string): Promise<void> {
-		let folder = this.vault.getAbstractFileByPath(path);
-		if (!folder) { try { folder = await trackNativeDocumentWrite(this.vault, path, () => this.vault.createFolder(path)); } catch { folder = this.vault.getAbstractFileByPath(path); } }
-		if (!(folder instanceof TFolder)) throw new Error("The local recovery folder is unavailable.");
+		const folder = await this.vault.adapter.stat(path);
+		if (folder?.type === "folder") return;
+		if (folder) throw new Error("The local recovery folder is unavailable.");
+		try { await trackNativeDocumentWrite(this.vault, path, () => this.vault.adapter.mkdir(path)); }
+		catch (error) { if ((await this.vault.adapter.stat(path))?.type !== "folder") throw error; }
 	}
 }
