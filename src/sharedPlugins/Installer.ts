@@ -5,6 +5,7 @@ export interface PluginHost {
     enabledPlugins: Set<string>;
     manifests: Record<string, {
         version: string;
+        name?: string;
         dir?: string;
     }>;
     disablePluginAndSave(id: string): Promise<unknown>;
@@ -17,6 +18,18 @@ type Journal = {
     enabled: boolean;
     before: Record<string, string | null>;
 };
+// Only compare the local Obsidian copy this way. Download verification in
+// fetchRuntime always requires the exact size and digest pinned by the owner.
+export async function installedAssetMatches(name: RuntimeFile, bytes: ArrayBuffer, expected: Dependency["files"][RuntimeFile]): Promise<boolean> {
+    if (bytes.byteLength === expected.size)
+        return await sha256(bytes) === expected.sha256;
+    if (name !== "main.js") return false;
+    const marker = new TextEncoder().encode("\n/* nosourcemap */");
+    if (bytes.byteLength !== expected.size + marker.length) return false;
+    const suffix = new Uint8Array(bytes, expected.size);
+    return marker.every((byte, i) => byte === suffix[i]) && await sha256(bytes.slice(0, expected.size)) === expected.sha256;
+}
+
 const names = [...FILES, 'data.json'];
 export class PluginInstaller {
     constructor(private io: DataAdapter, private configDir: string, private stateDir: string, private host: PluginHost) { }
@@ -75,8 +88,9 @@ export class PluginInstaller {
             return false;
         const dir = this.pluginDir(p.id);
         for (const f of FILES) {
-            if (!await this.io.exists(`${dir}/${f}`) || await sha256(await this.io.readBinary(`${dir}/${f}`)) !== p.files[f].sha256)
-                return false;
+            const path = `${dir}/${f}`;
+            const bytes = await this.io.exists(path) ? await this.io.readBinary(path) : new ArrayBuffer(0);
+            if (!await installedAssetMatches(f, bytes, p.files[f])) return false;
         }
         if (Object.keys(p.settings).length) {
             if (!await this.io.exists(`${dir}/data.json`))

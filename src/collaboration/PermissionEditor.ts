@@ -65,17 +65,17 @@ export function mergePermissionRules(base: PermissionRules, proposed: Permission
 	return { rules: parsePermissionRules(rules), conflicts };
 }
 
-export function effectivePermission(policy: PermissionPolicy, proposed: PermissionRules, userId: string, path: string): { read: boolean; edit: boolean; comment: boolean; explanation: string } {
+export function effectivePermission(policy: PermissionPolicy, proposed: PermissionRules, userId: string, path: string, folder = false): { read: boolean; edit: boolean; comment: boolean; explanation: string; fileSource?: string; commentSource?: string } {
 	const member = policy.members.find(m => m.user_id === userId);
 	const none = { read: false, edit: false, comment: false };
-	if (!permissionPath(path, false)) return { ...none, explanation: "Enter an exact relative file path to preview access." };
+	if (!permissionPath(path, folder)) return { ...none, explanation: "Enter an exact relative file path to preview access." };
 	if (!member?.active) return { ...none, explanation: "This account is inactive or no longer a member. Rules cannot grant access." };
 	if (member.administrator || userId === policy.owner_id) return { read: true, edit: true, comment: true, explanation: "Owners and server administrators keep full access." };
-	const match = <T extends PermissionScope>(list: T[]): T | undefined => list.filter(r => r.user_id === userId && (r.path === path || r.recursive && (r.path === "" || path.startsWith(r.path + "/"))))
+	const match = <T extends PermissionScope>(list: T[]): T | undefined => list.filter(r => r.user_id === userId && (!folder || r.recursive) && (r.path === path || r.recursive && (r.path === "" || path.startsWith(r.path + "/"))))
 		.sort((a, b) => b.path.length - a.path.length || Number(a.recursive) - Number(b.recursive))[0];
 	const file = match(proposed.file_rules), comment = match(proposed.comment_rules);
 	const read = !!file && file.permission !== "none", edit = file?.permission === "write";
 	const source = (r: PermissionScope) => `${r.path || "whole share"} (${r.recursive ? "with descendants" : "exact"})`;
-	return { read, edit, comment: read && (comment ? comment.allowed : edit), explanation:
+	return { read, edit, fileSource: file?.path, commentSource: comment?.path, comment: read && (comment ? comment.allowed : edit), explanation:
 		`${file ? `File rule: ${source(file)}.` : "No file rule: hidden."} ${comment ? `Comment rule: ${source(comment)}.` : "No comment rule: editors may comment; readers may not."}${!read ? " Comment allowance cannot overcome hidden files." : ""}` };
 }

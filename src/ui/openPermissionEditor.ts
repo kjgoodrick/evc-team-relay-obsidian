@@ -1,6 +1,7 @@
 import { Component, Notice } from "obsidian";
 import type TeamRelayPlugin from "../main";
 import type { ShareWithServer } from "../RelayOnPremShareClientManager";
+import type { AccessTarget } from "./VaultAccess";
 import type { ShareMember } from "../RelayOnPremShareClient";
 import { PermissionPolicyModal } from "./PermissionPolicyModal";
 import { PathPermissionsModal } from "./PathPermissionsModal";
@@ -29,18 +30,20 @@ export async function canManagePermissionPolicy(plugin: TeamRelayPlugin, share: 
 	try { await binding.client.read(); return binding.current(); } catch { return false; } finally { binding.dispose(); }
 }
 
-export function openPermissionEditor(plugin: TeamRelayPlugin, share: ShareWithServer, members: ShareMember[]): void {
-	const binding = permissionEditorBinding(plugin, share.serverId, share.id);
+export function openPermissionEditor(plugin: TeamRelayPlugin, serverId: string, shareId: string, members: ShareMember[], initial?: AccessTarget): void {
+	const folder = plugin.shareRegistry.locate(f=>f.entityGuid===shareId && f.config.onpremServerId===serverId && !f.isTornDown);
+	const binding = permissionEditorBinding(plugin, serverId, shareId);
 	if (!binding) { new Notice("Sign in to this share’s server to manage permissions."); return; }
 	let lifetime: Component | undefined;
 	const modal = new PermissionPolicyModal(plugin.app, binding.client, {
-		current: binding.current,
+		panel: folder ? plugin.sharing?.panel(folder,initial) : undefined,
+		current: () => binding.current() && !folder?.isTornDown,
 		watch: check => {
-			const stop = [plugin.authSession.on(check), plugin.relayOnPremSettings.on(check)];
+			const stop = [plugin.authSession.on(check), plugin.relayOnPremSettings.on(check), plugin.shareRegistry.on(check)];
 			lifetime = plugin.addChild(new Component()); lifetime.register(() => modal.invalidate());
 			return () => { binding.dispose(); for (const unsubscribe of stop) unsubscribe(); if (lifetime) { const child = lifetime; lifetime = undefined; plugin.removeChild(child); } };
 		},
-		legacy: () => new PathPermissionsModal(plugin.app, binding.legacyClient, share.id, members).open(),
+		legacy: () => new PathPermissionsModal(plugin.app, binding.legacyClient, shareId, members).open(),
 	});
 	modal.open();
 }

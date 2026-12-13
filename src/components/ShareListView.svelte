@@ -117,11 +117,13 @@
 					tabindex="0"
 				>
 					<div class="evc-share-item-header">
-						<span class="evc-share-item-name">{share.path || "/"}{share.vault_name ? ` · ${share.vault_name}` : ""}</span>
-						<span class="evc-badge">{share.kind}</span>
+						<span class="evc-share-item-name">{share.path || "Whole Vault"}{share.vault_name ? ` · ${share.vault_name}` : ""}</span>
+						{#if live.shareRegistry.locate(f=>f.entityGuid===share.id && f.config.onpremServerId===share.serverId)}
+							<span class="relay-ui-granted">Connected Here</span>
+						{:else}<span class="relay-ui-caption">Not Connected Here</span>{/if}
 					</div>
 					<div class="evc-share-item-meta">
-						<span class="evc-badge evc-badge-{share.visibility}">{share.visibility}</span>
+						<span class="evc-badge evc-badge-{share.visibility}">{share.managed?"Managed Access":share.visibility}</span>
 						<span class="evc-share-item-date">
 							{new Date(share.created_at).toLocaleDateString()}
 						</span>

@@ -50,3 +50,39 @@ test('account switch during download prevents runtime installation',async()=>{co
 test('turning off automatic sync prevents further unattended updates',async()=>{const f=await coordinator();await f.sync.apply(f.scope,f.getSetup(),true);await f.sync.stopAutomatic(f.scope);expect(f.sync.automatic(f.scope)).toBe(false);f.change({...f.p,settings:{weekStart:0}});await expect(f.sync.apply(f.scope,f.getSetup(),true,true)).rejects.toThrow('approval');});
 
 test('deferred startup after plugin unload does not recover or install files',async()=>{const f=await coordinator();f.sync.onunload();const recover=jest.spyOn((f.sync as any).installer,'recover');await (f.sync as any).start();expect(recover).not.toHaveBeenCalled();expect(f.io.writes).toEqual([]);});
+
+test("GitHub repository capitalization can differ from the catalog, but tag, host, source and file must match", async () => {
+    const f = await fixture();
+    const release = {
+        tag_name: f.p.tag, published_at: "2026-11-09", draft: false,
+        assets: FILES.map(name => ({
+            name, state: "uploaded", size: f.bundle[name].byteLength,
+            browser_download_url: assetUrl({...f.p, repository: f.p.repository.toUpperCase()}, name)
+        }))
+    };
+    const req = async (url: string) => url.includes("api.github.com")
+        ? {status: 200, arrayBuffer: enc(JSON.stringify(release))} : f.request(url);
+    const resolve = () => resolveRelease(f.p.repository, f.p.tag, req);
+    await expect(resolve()).resolves.toMatchObject({repository: f.p.repository, files: f.p.files});
+    const original = release.assets[0].browser_download_url;
+    for (const url of [original.replace("github.com/", "github.com.example/"), original.replace("KJGOODRICK", "elsewhere"), original.replace("main.js", "MAIN.js"), original.replace(f.p.tag, "different")]) {
+        release.assets[0].browser_download_url = url;
+        await expect(resolve()).rejects.toThrow(/source/);
+    }
+});
+
+test("a local source map marker is recognized without accepting changed code, extra suffixes or changed downloads", async () => {
+    const f = await fixture();
+    f.p.settings = {};
+    f.host.enabledPlugins.add(f.p.id);
+    for (const name of FILES) f.io.files.set(`${dir}/${name}`, f.bundle[name]);
+    const marker = "\n/* nosourcemap */";
+    f.io.files.set(`${dir}/main.js`, enc("new code" + marker));
+    expect(await f.installer.matches(f.p)).toBe(true);
+    for (const change of ["other js" + marker, "new code" + marker + " ", "new code" + marker + "extra()"]) {
+        f.io.files.set(`${dir}/main.js`, enc(change));
+        expect(await f.installer.matches(f.p)).toBe(false);
+    }
+    f.bundle["main.js"] = enc("new code" + marker);
+    await expect(fetchRuntime(f.p, f.request, () => true, false)).rejects.toThrow(/does not match/);
+});

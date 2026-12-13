@@ -94,7 +94,7 @@ export async function resolveRelease(repository: string, tag: string, request: F
     if (!r)
         throw Error('No published release with Obsidian runtime assets was found');
     const selectedTag = r.tag_name;
-    if (typeof selectedTag !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$/.test(selectedTag))
+    if (typeof selectedTag !== 'string' || (tag && selectedTag !== tag) || !/^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$/.test(selectedTag))
         throw Error('Unsupported release tag');
     const files = {} as Dependency['files'];
     let manifest: any;
@@ -108,8 +108,16 @@ export async function resolveRelease(repository: string, tag: string, request: F
         }
         const a = matches[0], limit = f === 'main.js' ? 20000000 : f === 'manifest.json' ? 16384 : 2000000;
         const url = assetUrl({ repository, tag: selectedTag }, f);
-        if (matches.length !== 1 || a.state !== 'uploaded' || a.browser_download_url !== url || !Number.isSafeInteger(a.size) || a.size < 1 || a.size > limit)
-            throw Error('Release has invalid or oversized assets');
+        // The catalog and GitHub can spell owner/repository with different casing.
+        // Only those two ASCII components may vary. Fetch our own constructed URL.
+        const published = typeof a.browser_download_url === 'string'
+            ? /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\//.exec(a.browser_download_url)?.[1]
+            : undefined;
+        if (matches.length !== 1 || a.state !== 'uploaded' || !published || published.toLowerCase() !== repository.toLowerCase()
+            || a.browser_download_url !== assetUrl({ repository: published, tag: selectedTag }, f))
+            throw Error(`Unexpected GitHub release source for ${f}.`);
+        if (!Number.isSafeInteger(a.size) || a.size < (f === 'styles.css' ? 0 : 1) || a.size > limit)
+            throw Error(`Invalid release file size for ${f}.`);
         const data = await request(url);
         if (data.status !== 200 || data.arrayBuffer.byteLength !== a.size)
             throw Error('Release download failed');

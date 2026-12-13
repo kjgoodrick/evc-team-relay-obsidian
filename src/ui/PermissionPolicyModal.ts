@@ -2,11 +2,15 @@ import { Modal, type App } from "obsidian";
 import { PermissionPolicyError, permissionRuleKey, type PermissionPolicy, type PermissionPolicyClient, type PermissionRules } from "../collaboration/PermissionPolicy";
 import { applyPermissionOverrides, clonePermissionRules, effectivePermission, mergePermissionRules, narrowerPermissionScope, permissionChanges, permissionValue, type PermissionChange, type PermissionOverrides } from "../collaboration/PermissionEditor";
 
-type Hooks = { current: () => boolean; watch: (check: () => void) => () => void; legacy?: () => void };
+import { VaultAccess, type SharingPanel, describeAccess } from "./VaultAccess";
+
+type Hooks = { panel?: SharingPanel; current: () => boolean; watch: (check: () => void) => () => void; legacy?: () => void };
 
 /** An online administrative form. Never queues permission changes or retries a
  * save automatically. Closing and account changes invalidate all late results. */
 export class PermissionPolicyModal extends Modal {
+	private dashboard?: VaultAccess;
+	private advanced = false;
 	private base?: PermissionPolicy;
 	private proposed?: PermissionRules;
 	private remote?: PermissionPolicy;
@@ -24,14 +28,18 @@ export class PermissionPolicyModal extends Modal {
 	private draft: PermissionOverrides = { user_id: "", path: "", recursive: true, file: "read", comment: "allow" };
 	constructor(app: App, private client: Pick<PermissionPolicyClient, "read" | "save">, private hooks: Hooks) { super(app); }
 	async onOpen(): Promise<void> {
-		this.setTitle("File and comment permissions");
+		this.setTitle(this.hooks.panel?.title ?? "File and comment permissions");
+		if (this.hooks.panel) {
+			this.dashboard = new VaultAccess(this.hooks.panel);
+			this.modalEl.addClass("relay-sharing-window");
+		}
 		this.contentEl.addClass("evc-permission-editor");
 		this.stopWatching = this.hooks.watch(() => { if (!this.hooks.current()) this.invalidate(); });
 		await this.load();
 	}
 	private current(): boolean { if (!this.live) return false; if (!this.hooks.current()) { this.invalidate(); return false; } return true; }
 	invalidate(): void { if (!this.live) return; this.live = false; this.phase = "closed"; super.close(); this.onClose(); }
-	onClose(): void { this.live = false; this.phase = "closed"; this.generation++; this.stopWatching?.(); this.stopWatching = undefined; this.base = undefined; this.proposed = undefined; this.remote = undefined; this.choices.clear(); this.contentEl.empty(); }
+	onClose(): void { this.dashboard?.dispose(); this.live = false; this.phase = "closed"; this.generation++; this.stopWatching?.(); this.stopWatching = undefined; this.base = undefined; this.proposed = undefined; this.remote = undefined; this.choices.clear(); this.contentEl.empty(); }
 	close(): void {
 		if (this.live && this.phase !== "discard" && (this.phase === "saving" || this.phase === "recover" || this.draftChanged || this.dirty())) {
 			this.previousPhase = this.phase; this.phase = "discard"; this.render(); return;
@@ -48,6 +56,7 @@ export class PermissionPolicyModal extends Modal {
 		const request = ++this.generation; this.phase = "loading"; this.message = ""; this.render();
 		try {
 			const policy = await this.client.read(); if (!this.current() || request !== this.generation) return;
+			this.hooks.panel?.onRead?.(policy);
 			if (reconcile && this.base && this.proposed) {
 				if (!permissionChanges(policy, this.proposed).length) {
 					this.base = policy; this.proposed = clonePermissionRules(policy); this.phase = "edit";
@@ -81,6 +90,8 @@ export class PermissionPolicyModal extends Modal {
 		this.phase = "saving"; this.message = ""; this.render();
 		try {
 			const result = await this.client.save(base, proposed); if (!this.current() || request !== this.generation) return;
+			this.hooks.panel?.onRead?.(result);
+			this.advanced = false;
 			this.base = result; this.proposed = clonePermissionRules(result); this.phase = "edit"; this.message = "Permissions saved."; this.render();
 		} catch (error) { if (!this.current() || request !== this.generation) return; this.fail(error); }
 	}
@@ -100,6 +111,7 @@ export class PermissionPolicyModal extends Modal {
 	}
 	private render(): void {
 		if (!this.current()) return;
+		this.dashboard?.dispose();
 		const el = this.contentEl; el.empty();
 		const status = el.createEl("p", { attr: { role: "status", "aria-live": "polite" }, text: this.message });
 		if (this.phase === "loading" || this.phase === "saving") { status.setText(this.phase === "loading" ? "Reading current permissions…" : "Saving permissions…"); return; }
@@ -130,12 +142,44 @@ export class PermissionPolicyModal extends Modal {
 		}
 		if (this.phase === "review") {
 			const changes = permissionChanges(this.base, this.proposed);
+			if (this.dashboard && !this.advanced) {
+				el.createEl("h3",{text:"Review Access Changes"});
+				const scopes = new Map(changes.map(c=>[permissionRuleKey(c.scope), c.scope]));
+				for (const scope of scopes.values()) {
+					const member=this.base.members.find(m=>m.user_id===scope.user_id);
+					const before=describeAccess(this.base,this.base,scope.user_id,scope);
+					const after=describeAccess(this.base,this.proposed,scope.user_id,scope);
+					const row=el.createDiv({cls:"relay-ui-review"});
+					row.createEl("strong",{text:scope.path || "Whole Vault"});
+					row.createDiv({text:member?.email ?? scope.user_id});
+					row.createDiv({text:before.label+" → "+after.label+" · "+after.reason});
+					if(scope.recursive) row.createDiv({cls:"relay-ui-caption",text:"Includes Subfolders · "+after.exceptions+" Exceptions Preserved"});
+				}
+				el.createEl("p",{text:"Previously downloaded copies can remain on devices after access is removed."});
+				this.button(el,"Back",()=>{this.phase="edit";this.render();});
+				this.button(el,"Save Changes",()=>{void this.save();},!changes.length).addClass("mod-cta");
+				return;
+			}
 			el.createEl("h3", { text: `Review ${changes.length} rule ${changes.length === 1 ? "change" : "changes"}` });
 			el.createEl("p", { text: "Only saving applies this proposal. Unlisted rules are preserved. More-specific rules may override folder presets. Removing a rule restores inheritance; it does not necessarily remove access. Revocation prevents further server access but cannot recall copies already downloaded." });
 			this.paged(changes, (change, parent) => this.summary(parent, change));
 			this.button(el, "Back to editing", () => { this.phase = "edit"; this.page = 0; this.render(); });
 			this.button(el, "Save permissions", () => { void this.save(); }, !changes.length).addClass("mod-cta"); return;
 		}
+		if (this.dashboard && !this.advanced) {
+			this.dashboard.render(el, this.base, this.proposed, this.dirty(),
+				rules => { if(this.current()){ this.proposed=rules; this.message=""; this.render(); } },
+				()=>this.render(), draft=>{
+					this.draft=draft; this.previewPath=""; this.replaceNarrower=false;
+					this.advanced=true; this.render();
+				},
+				()=>{if(this.dirty()){this.phase="review"; this.render();}});
+			return;
+		}
+		if(this.dashboard) this.button(el,"Back to Sharing",()=>{
+			if(this.draftChanged){this.message="Add or discard field changes before returning to sharing.";this.render();return;}
+			this.advanced=false; this.message=""; this.render();
+		});
 		this.renderEditor();
 	}
 	private renderEditor(): void {
@@ -144,7 +188,7 @@ export class PermissionPolicyModal extends Modal {
 		el.createEl("p", { text: "Changes stay in this editor until saved. A folder preset preserves narrower exceptions unless you explicitly replace them below." });
 		el.createEl("h3", { text: "Rule draft" });
 		// eslint-disable-next-line obsidianmd/ui/sentence-case -- Edit rule is the exact button label.
-		el.createEl("p", { text: "New drafts start with read and comment. These fields do not show saved access. Choose Edit rule below to load an existing rule, then check its effect in the preview." });
+		el.createEl("p", { text: this.dashboard ? "Start with the selected path’s existing overrides. An empty path applies to the entire vault, including new folders." : "New drafts start with read and comment. These fields do not show saved access. Choose Edit rule below to load an existing rule, then check its effect in the preview." });
 		const eligible = base.members.filter(m => m.active && !m.administrator && m.user_id !== base.owner_id);
 		if (!draft.user_id) draft.user_id = eligible[0]?.user_id ?? "";
 		const form = el.createDiv({ cls: "evc-permission-fields" });
@@ -178,7 +222,7 @@ export class PermissionPolicyModal extends Modal {
 		const preview = el.createEl("p", { attr: { role: "status", "aria-live": "polite" } });
 		const updatePreview = () => {
 			try {
-				const pending = applyPermissionOverrides(proposed, draft, this.replaceNarrower), effective = effectivePermission(base, pending, draft.user_id, this.previewPath || (!draft.recursive ? draft.path : ""));
+				const pending = applyPermissionOverrides(proposed, draft, this.replaceNarrower), effective = effectivePermission(base, pending, draft.user_id, this.previewPath || draft.path, !this.previewPath && draft.recursive);
 				const count = [...proposed.file_rules, ...proposed.comment_rules].filter(r => narrowerPermissionScope(r, draft)).length;
 				preview.setText(`With this draft: ${effective.read ? "Read" : "No read"}, ${effective.edit ? "edit" : "no edit"}, ${effective.comment ? "comment" : "no comment"}. ${effective.explanation} ${count} narrower overrides ${this.replaceNarrower ? "will be removed" : "are preserved"}. This is a rules preview, not a check that the file exists or that every Bases dependency is readable.`);
 			} catch { preview.setText("Choose a member and enter a canonical relative path. Empty paths must include descendants. Hidden path segments and noncanonical text encodings are not supported."); }
@@ -201,7 +245,9 @@ export class PermissionPolicyModal extends Modal {
 			this.button(parent, "Edit rule", () => { if (this.draftChanged) { preview.setText("Add or discard your field changes before editing another rule."); return; } this.draft = { user_id: scope.user_id, path: scope.path, recursive: scope.recursive, file: file?.permission ?? "inherit", comment: comment ? comment.allowed ? "allow" : "deny" : "inherit" }; this.replaceNarrower = false; this.draftChanged = false; this.render(); this.contentEl.querySelector<HTMLInputElement>('[aria-label="Rule path"]')?.focus(); });
 			this.button(parent, "Remove overrides", () => { this.proposed = applyPermissionOverrides(proposed, { ...scope, file: "inherit", comment: "inherit" }); this.message = "Overrides removed from the proposal. Inherited rules now apply; nothing has been saved."; this.render(); });
 		});
-		this.button(el, "Discard field changes", () => { this.draft = { user_id: draft.user_id, path: "", recursive: true, file: "read", comment: "allow" }; this.replaceNarrower = false; this.draftChanged = false; this.render(); });
+		this.button(el, "Discard field changes", () => { if (this.dashboard) this.advanced = false;
+			else this.draft = { user_id: draft.user_id, path: "", recursive: true, file: "read", comment: "allow" };
+			this.message=""; this.replaceNarrower = false; this.draftChanged = false; this.render(); });
 		this.button(el, "Review changes", () => { if (this.draftChanged) { preview.setText("Add or update the proposal first, or discard the field changes before reviewing."); return; } this.phase = "review"; this.page = 0; this.message = ""; this.render(); }, !this.dirty());
 	}
 }

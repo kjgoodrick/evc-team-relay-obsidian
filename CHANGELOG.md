@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.7
+- Review folder and member access in Vault Sharing. Inspect inherited permissions and exceptions before saving.
+- Open Manage Access from a folder or file in the explorer. New top-level folders offer an access review without adding grants.
+- Compare this device with shared plugin requirements and choose verified plugins individually.
+- Recognize GitHub owner and repository capitalization and the exact local Obsidian source map marker while retaining strict download checks.
+- Show sync activity, inventory freshness and review queues for connected shares.
+
 ## 0.4.6
 - Fix incoming files and folders whose parent is the vault root so an initial sync can proceed to downloading files.
 - Resume managed note transfers after a folder layout conflict is resolved.

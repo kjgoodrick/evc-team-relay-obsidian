@@ -14,7 +14,7 @@
 		cancel: void;
 	}>();
 
-	let role: "viewer" | "editor" = "editor";
+	let role: "viewer" | "editor" = share.managed ? "viewer" : "editor";
 	let expiresInDays = "7";
 	let maxUses = "";
 	let creating = false;
@@ -65,11 +65,11 @@
 	<div class="evc-section-desc">{uiText("createInvite.forLabel", { path: share.path })}</div>
 
 	<div class="evc-form-field">
-		<label for="evc-invite-role">{uiText("createInvite.roleLabel")}</label>
+		{#if share.managed}<p>Membership only. Review folder access after the invitation is accepted.</p>{:else}<label for="evc-invite-role">{uiText("createInvite.roleLabel")}</label>
 		<select id="evc-invite-role" class="dropdown" bind:value={role}>
 			<option value="viewer">{uiText("shared.viewerOption")}</option>
 			<option value="editor">{uiText("shared.editorOption")}</option>
-		</select>
+		</select>{/if}
 	</div>
 
 	<div class="evc-form-field">

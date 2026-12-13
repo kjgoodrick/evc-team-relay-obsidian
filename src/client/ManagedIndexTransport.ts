@@ -43,10 +43,14 @@ export class ManagedIndexTransport {
 	private stopped = false;
 	private destroyed = false;
 	private connected = false;
+	lastInventorySync?: number;
+	private localChange = 0;
+	private acceptedChange = 0;
+	get awaitingInventory(): boolean { return this.localChange !== this.acceptedChange; }
 	private generation = 0;
 	private readonly selectedBinding?: RestoreBinding;
 	private readonly changed = (_update: Uint8Array, origin: unknown) => {
-		if (origin !== this && this.connected) this.schedule(100);
+		if (origin !== this) { this.localChange++; if (this.connected) this.schedule(100); }
 	};
 	permissions: Record<string, "read" | "write"> = {};
 	owner = false;
@@ -319,6 +323,7 @@ export class ManagedIndexTransport {
 	}
 
 	private async exchange(): Promise<void> {
+		const sentChange = this.localChange;
 		this.check();
 		const generation = this.generation;
 		const current = this.doc.getMap<ItemRecord>("filemeta_v0").toJSON() as Records;
@@ -357,6 +362,8 @@ export class ManagedIndexTransport {
 			if (this.stopped || generation !== this.generation) return;
 			this.observe(snapshot, base, hadSnapshot, generation);
 			this.install(snapshot, current, markers, added);
+			this.lastInventorySync = Date.now();
+			this.acceptedChange = sentChange;
 		} catch (error) {
 			if (!this.stopped && generation === this.generation) {
 				this.connected = false; this.status(false);

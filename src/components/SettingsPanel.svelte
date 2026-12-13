@@ -180,6 +180,12 @@
 			on:goBack={handleGoBack}
 		/>
 	{:else if live.authSession.isRelayOnPremMode()}
+		{#if live.sharing && live.shareRegistry.toArray().length}
+			<div class="relay-ui-member">
+				<strong>{live.app.vault.getName()}</strong>
+				<button class="mod-cta" on:click={()=>live.sharing.open()}>Vault Sharing</button>
+			</div>
+		{/if}
 		<PresenceSettings {live} />
 		{#if live.updater}<PluginUpdates updater={live.updater} />{/if}
 		<RelayOnPremSettings {live} />

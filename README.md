@@ -1,16 +1,42 @@
-# Shared plugins and configuration — 0.4.0
+# Vault Sharing — 0.4.7 Preview
 
-Update through **Settings → Team Relay Sync → Plugin updates** and restart.
-Then open **Shares → your share → Shared plugins and configuration**, or the
-**Team Relay Sync: Shared plugins and configuration** command.
+Open **Vault Sharing** from the ribbon or command palette. For a connected
+managed vault, right-click a folder or file and choose **Manage Access**.
+Access management requires an authorized policy read from the server.
 
-Owners choose public GitHub plugin releases, or use **Add installed plugins** to
-match installed community plugins to published releases. Review the exact versions
-and repositories, optionally capture Time & Line portable settings, and publish.
-Members review once and choose **Install and keep in sync** or **Apply once**.
-The join flow opens setup automatically. Approved setup changes are checked at
-startup and every five minutes. New plugins or changed repositories need fresh
-approval. Removing a requirement does not delete a member's installed plugin.
+- **Folders** shows where each person's access comes from. **Use Parent Access**
+  removes the overrides at this path. **Show Exceptions** lists more specific
+  rules. Changes remain a draft until **Review Changes → Save Changes**.
+- **People** lists top-level folders and explicit exceptions for each member.
+  It never opens notes as that person. Add or invite members in **Share Settings**.
+- **Plugins** compares this device with the shared requirements.
+- **Activity** shows the last confirmed inventory sync, transfers, conflicts,
+  Bases awaiting review and plugin differences. Open **Sync Activity** from
+  the status bar or command palette to check all connected shares.
+
+In a whole-vault share without broad grants, membership alone gives no file
+access. New top-level folders stay hidden from ordinary members until explicitly
+shared. When connected as the owner, choose **Manage Access** or **Keep Private**
+at creation. Dismissing the notice leaves permissions unchanged. Subfolders
+inherit their parent’s rules. Existing rules for a reused path or the whole
+vault still apply. Owners and administrators retain full access. Revocation
+cannot remove copies that have already been downloaded.
+
+## Shared Plugins
+
+Owners can open **Plugins → Manage Requirements** and add individual installed
+plugins verified against public releases or select a GitHub release under
+**Advanced**. Review the source, version and optional portable Time & Line
+settings before choosing **Publish Requirements**.
+
+On each device, open **Shared Plugins** from the share settings or the
+**Team Relay Sync: Shared plugins and configuration** command. Review the
+sources and versions before choosing **Apply Vault Configuration**. Leave
+**Keep in Sync** off for a one-time installation. Automatic updates may
+install older or newer pinned versions from previously approved sources.
+Relay checks for revisions at startup and every five minutes. New plugins or
+changed repositories require fresh approval. Removing a requirement leaves
+installed copies in place.
 
 Runtime downloads are pinned by SHA-256. Personal plugin settings, credentials,
 markers, local preferences, workspaces, and unrelated plugins are not uploaded.

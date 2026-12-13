@@ -3,12 +3,14 @@
 // state. This file owns *when* and *how often* a re-decoration pass happens;
 // the actual per-row decision logic lives in treeDecorations.ts, and the
 // tree-walking mechanics live in FileExplorerWalker.ts.
-import { TFolder, Vault, Workspace, WorkspaceLeaf } from "obsidian";
+import { setIcon, TFolder, Vault, Workspace, WorkspaceLeaf } from "obsidian";
 import { VaultShare, ShareRegistry } from "../VaultShare";
 import type { TransferQueue } from "src/TransferQueue";
 import { withAnyToggle, withToggle } from "src/featureToggleState";
 import { featureKey } from "src/featureToggles";
 import { ExplorerTreeWalker } from "./FileExplorerWalker";
+import { resolveShareFolder } from "../vaultRootPath";
+import { NoopVisitor, type ExplorerFolderRow } from "./treeVisitor";
 import type { Disposable, TreeRowVisitor, TeardownFn } from "./treeVisitor";
 import {
 	FileUploadPillVisitor,
@@ -18,6 +20,21 @@ import {
 	UnsyncedFilePillVisitor,
 	SyncQueueIndicatorVisitor,
 } from "./treeDecorations";
+
+type Badge = (folder: VaultShare,path:string)=>{icon:string;label:string}|undefined;
+
+class FolderAccessIndicator extends NoopVisitor<Disposable & {key:string}> {
+	constructor(private badge: Badge){super();}
+	visitFolder(folder:TFolder,item:ExplorerFolderRow,prior?:Disposable & {key:string},share?:VaultShare){
+		const status=share && share.containsPath(folder.path) && folder.path!=="/" ? this.badge(share,share.toVirtualPath(folder.path)) : undefined;
+		if(status && prior?.key===status.label)return prior;
+		prior?.destroy();
+		if(!status)return null;
+		const mark=item.selfEl.createSpan({cls:"relay-folder-access",attr:{"aria-label":status.label,"role":"img"}});
+		setIcon(mark,status.icon);
+		return {key:status.label,destroy:()=>mark.remove()};
+	}
+}
 
 export class ExplorerDecorationCoordinator {
 	// Only the non-constructor-supplied bookkeeping is declared here; obsidianVault/
@@ -38,6 +55,7 @@ export class ExplorerDecorationCoordinator {
 		public obsidianWorkspace: Workspace,
 		public syncedFolders: ShareRegistry,
 		public transferQueue: TransferQueue,
+		private badge?: Badge,
 	) {
 		this.walkersByLeaf = new Map<WorkspaceLeaf, ExplorerTreeWalker>();
 		this.unsubscribes = [];
@@ -183,6 +201,7 @@ export class ExplorerDecorationCoordinator {
 
 	assembleVisitors(): TreeRowVisitor<Disposable>[] {
 		return [
+			...(this.badge ? [new FolderAccessIndicator(this.badge)] : []),
 			new FolderLiveIndicatorVisitor(),
 			new FolderStatusPillVisitor(),
 			...this.documentStatusVisitors(),
@@ -194,7 +213,7 @@ export class ExplorerDecorationCoordinator {
 	refreshExistingRows() {
 		this.walkEachExplorer(() =>
 			this.syncedFolders
-				.collect((folder) => this.obsidianVault.getAbstractFileByPath(folder.path))
+				.collect((folder) => resolveShareFolder(this.obsidianVault,folder.path))
 				.filter((file): file is TFolder => file instanceof TFolder),
 		);
 	}

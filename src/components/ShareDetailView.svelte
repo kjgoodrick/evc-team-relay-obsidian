@@ -67,7 +67,7 @@
 
 	// Add member form
 	let newMemberEmail = "";
-	let newMemberRole: "viewer" | "editor" = "editor";
+	let newMemberRole: "viewer" | "editor" = share.managed ? "viewer" : "editor";
 
 	// Web slug editing
 	let editingSlug = "";
@@ -115,7 +115,7 @@
 	}
 
 	function managePathPermissions() {
-		openPermissionEditor(live, share, members);
+		openPermissionEditor(live, share.serverId, share.id, members);
 	}
 
 	async function loadServerInfo() {
@@ -180,6 +180,7 @@
 			new Notice(uiText("shareDetail.members.addedNotice"));
 			newMemberEmail = "";
 			members = await loadMembers();
+			if (!disposed && share.managed && canManagePermissions) managePathPermissions();
 		} catch (e: unknown) {
 			if (e instanceof LimitExceededApiError) {
 				const info = e.limitInfo;
@@ -698,10 +699,10 @@
 	{:else}
 		<!-- Share Info -->
 		<div class="evc-detail-header">
-			<h3 class="evc-detail-title">{currentShare.path}</h3>
+			<h3 class="evc-detail-title">{currentShare.path || currentShare.vault_name || "Whole Vault"}</h3>
 			<div class="evc-detail-badges">
 				<span class="evc-badge">{currentShare.kind}</span>
-				<span class="evc-badge evc-badge-{currentShare.visibility}">{currentShare.visibility}</span>
+				<span class="evc-badge evc-badge-{currentShare.visibility}">{currentShare.managed ? "Managed Access" : currentShare.visibility}</span>
 				<span class="evc-detail-date">{new Date(currentShare.created_at).toLocaleDateString()}</span>
 				<button class="evc-link-btn" on:click={copyId}>{uiText("shareDetail.copyIdButton")}</button>
 			</div>
@@ -714,8 +715,8 @@
 				{#if isConnectedLocally}
 					<div class="evc-connection-row">
 						<div class="evc-connection-info">
-							<span class="evc-connection-path">{localFolderPath}</span>
-							<span class="evc-connection-status">{uiText("shareDetail.localFolder.connectedStatus")}</span>
+							<span class="evc-connection-path">{localFolderPath || "Whole Vault"}</span>
+							<span class="evc-connection-status">Connected Here · See Sync Activity for Status</span>
 						</div>
 						<button class="evc-small-btn" on:click={() => live.shareRegistry.locate((sf) => sf.entityGuid === share.id)?.openManagedConflicts()}>Review file conflicts</button>
 						<button class="evc-btn-danger evc-small-btn" on:click={disconnectFolder}>{uiText("shareDetail.localFolder.disconnectButton")}</button>
@@ -734,17 +735,17 @@
 
 		{#if currentShare.managed}
 			<div class="evc-section">
-				<div class="evc-section-title">File and comment permissions</div>
-				<p>Members need explicit access rules. Membership and invitation roles do not grant file access in this share.</p>
+				<div class="evc-section-title">Vault Sharing</div>
+				<p>Folder permissions determine what each member can access.</p>
 				{#if canManagePermissions}
-					<button class="mod-cta" on:click={managePathPermissions}>Manage permissions</button>
+					<button class="mod-cta" on:click={managePathPermissions}>Manage Access</button>
 				{/if}
 			</div>
 		{/if}
 
 		{#if currentShare.managed}
 			<div class="evc-section">
-				<button on:click={() => live.sharedPlugins?.open({serverId: share.serverId, id: share.id, name: share.path || "Vault"})}>Shared plugins and configuration</button>
+				<button on:click={() => live.sharedPlugins?.open({serverId: share.serverId, id: share.id, name: share.path || "Vault"})}>Shared Plugins</button>
 			</div>
 		{/if}
 
@@ -759,20 +760,20 @@
 						<div class="evc-member-item">
 							<div class="evc-member-info">
 								<span class="evc-member-email">{member.user_email}</span>
-								{#if !isOwner}
+								{#if !isOwner && !currentShare.managed}
 									<span class="evc-badge">{member.role}</span>
 								{/if}
 							</div>
 							{#if isOwner}
 								<div class="evc-member-actions">
-									<select
+									{#if !currentShare.managed}<select
 										class="dropdown evc-role-select"
 										value={member.role}
 										on:change={(e) => handleMemberRoleChange(member.user_id, e.currentTarget.value)}
 									>
 										<option value="viewer">{uiText("shared.viewerOption")}</option>
 										<option value="editor">{uiText("shared.editorOption")}</option>
-									</select>
+									</select>{/if}
 									<button class="evc-btn-danger" on:click={() => removeMember(member.user_id)}>{uiText("shareDetail.members.removeButton")}</button>
 								</div>
 							{/if}
@@ -789,10 +790,10 @@
 						bind:value={newMemberEmail}
 						on:keypress={(e) => { if (e.key === 'Enter') addMember(); }}
 					/>
-					<select class="dropdown evc-role-select" bind:value={newMemberRole}>
+					{#if !currentShare.managed}<select class="dropdown evc-role-select" bind:value={newMemberRole}>
 						<option value="viewer">{uiText("shared.viewerOption")}</option>
 						<option value="editor">{uiText("shared.editorOption")}</option>
-					</select>
+					</select>{/if}
 					<button class="mod-cta" on:click={addMember}>{uiText("shareDetail.members.addButton")}</button>
 				</div>
 			{/if}
@@ -812,7 +813,7 @@
 						{#each activeInvites as invite (invite.id)}
 							<div class="evc-invite-item" class:evc-invite-invalid={!isInviteValid(invite)}>
 								<div class="evc-invite-info">
-									<span class="evc-invite-role">{uiText("shareDetail.invites.roleSuffix", { role: invite.role })}</span>
+									<span class="evc-invite-role">{currentShare.managed ? "Membership Invitation" : uiText("shareDetail.invites.roleSuffix", { role: invite.role })}</span>
 									<span class="evc-invite-desc">{getInviteDescription(invite)}</span>
 								</div>
 								<div class="evc-invite-actions">

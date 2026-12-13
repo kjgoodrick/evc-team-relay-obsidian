@@ -316,15 +316,17 @@ export class ShareManagementModal extends Modal {
 		const listDiv = contentEl.createDiv({ cls: "relay-onprem-share-list evc-share-list" });
 
 		this.shares.forEach((share) => {
-			const shareItem = listDiv.createDiv({ cls: "relay-onprem-share-item evc-share-item" });
+			const shareItem = listDiv.createEl("button",{ cls: "relay-onprem-share-item evc-share-item relay-ui-share" });
 
 			shareItem.addEventListener("click", () => { void this.loadShareDetails(share); });
 
 			const nameDiv = shareItem.createDiv({ cls: "share-name evc-share-name" });
-			nameDiv.textContent = share.path;
+			nameDiv.textContent = share.path || share.vault_name || "Whole Vault";
+			const connected = this.plugin.shareRegistry.locate(f => f.entityGuid === share.id && f.config.onpremServerId === share.serverId);
+			shareItem.createDiv({text:connected ? "Connected Here · "+(connected.path || "Whole Vault") : "Not Connected Here",cls:connected?"relay-ui-granted":"relay-ui-caption"});
 
 			const kindDiv = shareItem.createDiv({ cls: "share-kind evc-text-muted evc-text-sm" });
-			kindDiv.textContent = `${share.kind} • ${share.visibility}`;
+			kindDiv.textContent = `${share.managed ? "Managed Access" : share.kind+" · "+share.visibility}`;
 
 			// Show server name if multi-server mode
 			if (this.plugin.shareClientManager && this.plugin.shareClientManager.getServerCount() > 1) {
@@ -355,7 +357,7 @@ export class ShareManagementModal extends Modal {
 		});
 
 		// Share details header with compact info
-		contentEl.createEl("h3", { text: this.selectedShare.path });
+		contentEl.createEl("h3", { text: this.selectedShare.path || this.selectedShare.vault_name || "Whole Vault" });
 
 		// Compact info row
 		const infoRow = contentEl.createDiv({ cls: "relay-onprem-share-info evc-share-info-row" });
@@ -367,7 +369,7 @@ export class ShareManagementModal extends Modal {
 		// Server badge (multi-server mode only)
 		if (this.plugin.shareClientManager && this.plugin.shareClientManager.getServerCount() > 1) {
 			const serverBadge = infoRow.createSpan({ cls: "relay-onprem-badge evc-badge" });
-			serverBadge.textContent = `🖥 ${this.selectedShare.serverName}`;
+			serverBadge.textContent = this.selectedShare.serverName;
 		}
 
 		// Created date
@@ -391,15 +393,19 @@ export class ShareManagementModal extends Modal {
 
 		// Members section
 		if (this.selectedShare.managed && this.canManagePermissions) {
-			new Setting(contentEl).setName("File and comment permissions")
+			new Setting(contentEl).setName("Vault Sharing")
 				.setDesc("Members need explicit access rules before they can see files.")
-				.addButton(button => button.setButtonText("Manage permissions").onClick(() => {
-					openPermissionEditor(this.plugin, this.selectedShare!, this.members);
+				.addButton(button => button.setButtonText("Manage Access").onClick(() => {
+					openPermissionEditor(this.plugin, this.selectedShare!.serverId, this.selectedShare!.id, this.members);
 				}));
+		}
+		if(this.selectedShare.managed){
+			const selected=this.selectedShare;
+			new Setting(contentEl).setName("Shared Plugins").addButton(b=>b.setButtonText("Review Setup").onClick(()=>this.plugin.sharedPlugins.open({serverId:selected.serverId,id:selected.id,name:selected.path||"Whole Vault"})));
 		}
 		contentEl.createEl("h4", { text: "Members" });
 		if (this.selectedShare.managed) {
-			contentEl.createEl("p", { text: "File access is controlled by permissions above. Membership roles and invitation roles do not grant file access in this share." });
+			contentEl.createEl("p", { text: "Folder permissions determine what each member can access." });
 		}
 
 		if (this.members.length === 0) {
@@ -417,7 +423,7 @@ export class ShareManagementModal extends Modal {
 
 				// Only owners can change roles and remove members
 				if (this.isOwner) {
-					setting.addDropdown((dropdown) => {
+					if (!this.selectedShare?.managed) setting.addDropdown((dropdown) => {
 						dropdown
 							.addOption("viewer", "Viewer")
 							.addOption("editor", "Editor")
@@ -432,7 +438,7 @@ export class ShareManagementModal extends Modal {
 							.onClick(() => this.removeMember(member.user_id));
 					});
 				} else {
-					setting.setDesc(`Role: ${member.role} • ID: ${member.user_id.substring(0, 8)}...`);
+					if (!this.selectedShare?.managed) setting.setDesc(`Role: ${member.role} • ID: ${member.user_id.substring(0, 8)}...`);
 				}
 			});
 		}
@@ -452,7 +458,7 @@ export class ShareManagementModal extends Modal {
 					text.setPlaceholder("E.g., user@example.com");
 				});
 
-			new Setting(contentEl).setName("Role").addDropdown((dropdown) => {
+			if(!this.selectedShare.managed) new Setting(contentEl).setName("Role").addDropdown((dropdown) => {
 				roleSelect = dropdown.selectEl;
 				dropdown.addOption("viewer", "Viewer");
 				dropdown.addOption("editor", "Editor");
@@ -465,7 +471,7 @@ export class ShareManagementModal extends Modal {
 					.setCta()
 					.onClick(async () => {
 						const userEmail = userIdInput.value.trim();
-						const role = roleSelect.value as "viewer" | "editor";
+						const role = this.selectedShare?.managed ? "viewer" : roleSelect.value as "viewer" | "editor";
 
 						if (!userEmail) {
 							new Notice("Please enter a user email");
@@ -522,8 +528,8 @@ export class ShareManagementModal extends Modal {
 			new Setting(contentEl).setName("File and folder conflicts").setDesc("Review changes that need a decision; recovery copies stay on this device.")
 				.addButton(button => button.setButtonText("Review conflicts").onClick(() => localFolder.openManagedConflicts()));
 			new Setting(contentEl)
-				.setName(localFolder.path)
-				.setDesc("Connected and syncing")
+				.setName(localFolder.path || "Whole Vault")
+				.setDesc("Connected Here · See Sync Activity for Status")
 				.addButton((button) => {
 					setDestructiveButton(button)
 						.setButtonText("Disconnect")
@@ -1268,7 +1274,7 @@ export class ShareManagementModal extends Modal {
 				const isValid = !isExpired && !isMaxedOut;
 
 				new Setting(invitesDiv)
-					.setName(`${invite.role} invite`)
+					.setName(this.selectedShare?.managed ? "Membership Invitation" : `${invite.role} invite`)
 					.setDesc(this.getInviteDescription(invite, isExpired, isMaxedOut))
 					.addButton((button) => {
 						button
@@ -1522,7 +1528,8 @@ export class ShareManagementModal extends Modal {
 		let expirationSelect: HTMLSelectElement;
 		let maxUsesInput: HTMLInputElement;
 
-		new Setting(contentEl)
+		if(this.selectedShare.managed)contentEl.createDiv({text:"Membership only. Review folder access after the invitation is accepted."});
+		else new Setting(contentEl)
 			.setName("Role")
 			.setDesc("Access level for invited users")
 			.addDropdown((dropdown) => {
@@ -1559,7 +1566,7 @@ export class ShareManagementModal extends Modal {
 				.setButtonText("Create invite link")
 				.setCta()
 				.onClick(async () => {
-					const role = roleSelect.value as "viewer" | "editor";
+					const role = this.selectedShare?.managed ? "viewer" : roleSelect.value as "viewer" | "editor";
 					const expiresInDays = parseInt(expirationSelect.value, 10);
 					const maxUsesValue = maxUsesInput.value.trim();
 					const maxUses = maxUsesValue ? parseInt(maxUsesValue, 10) : null;
@@ -1930,8 +1937,11 @@ export class ShareManagementModal extends Modal {
 				throw new Error("No share client available");
 			}
 
-			new Notice(`Added member to share`);
-			await this.loadShareDetails(this.selectedShare);
+			new Notice("Member added.");
+			const current = this.selectedShare;
+			await this.loadShareDetails(current);
+			if (current.managed && this.selectedShare===current && this.canManagePermissions)
+				openPermissionEditor(this.plugin,current.serverId,current.id,this.members);
 		} catch (error: unknown) {
 			const errorMessage = error instanceof Error ? error.message : "Failed to add member";
 			new Notice(errorMessage);

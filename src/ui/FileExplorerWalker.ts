@@ -73,7 +73,7 @@ export class ExplorerTreeWalker {
 			return;
 		}
 		const vaultShare: VaultShare | undefined =
-			this.shareRegistry.locate((sf) => sf.path === folder.path) ??
+			this.shareRegistry.locate((sf) => sf.path === (folder.path === "/" ? "" : folder.path)) ??
 			inheritedVaultShare;
 
 		const folderItem = this.lookupItem<ExplorerFolderRow>(folder.path);
