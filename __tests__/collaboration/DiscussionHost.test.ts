@@ -35,7 +35,13 @@ import { CommentStorageModal } from "../../src/collaboration/ui/CommentStorage";
 Object.assign(globalThis, { TextEncoder });
 Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
 
-const mockSessions: { close: jest.Mock; status: string }[] = [];
+const mockSessions: {
+	close: jest.Mock;
+	status: string;
+	pendingReattachment: jest.Mock;
+	prepareReattachment: jest.Mock;
+	sendReattachment: jest.Mock;
+}[] = [];
 const mockCredentials: (() => Promise<unknown>)[] = [];
 jest.mock("../../src/platformFetch", () => ({ platformFetch: jest.fn() }));
 jest.mock("../../src/collaboration/ui/BaseDiscussionPicker", () => ({ BaseDiscussionPicker: jest.fn().mockImplementation(() => ({ open: jest.fn() })) }));
